@@ -29,6 +29,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@sdkwork/account-pc-core": "workspace:*",
     "lucide-react": "catalog:"
   },
   "devDependencies": {

@@ -82,7 +82,10 @@ foreach ($LanguageValue in $Languages) {
         }
 
         if (Test-Path $OutputPath) {
-            Remove-Item -LiteralPath $OutputPath -Recurse -Force
+            & node -e "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true })" $ResolvedOutputPath
+            if ($LASTEXITCODE -ne 0) {
+                exit $LASTEXITCODE
+            }
         }
 
         Write-Host "Generating $Language SDK at $OutputPath" -ForegroundColor Cyan

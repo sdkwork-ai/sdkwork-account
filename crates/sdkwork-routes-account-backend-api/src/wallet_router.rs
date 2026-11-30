@@ -8,9 +8,10 @@ use axum::routing::post;
 use axum::Router;
 use sdkwork_account_repository_sqlx::PostgresCommerceAccountStore;
 use sdkwork_account_service::{
-    AppendLedgerEntryCommand, AppendLedgerEntryOutcome, ExpirePointsLotsCommand,
-    ExpirePointsLotsOutcome, PointsLotMismatchItem, PointsReconciliationQuery,
-    PointsReconciliationSnapshot, WalletAccountItem, WalletTransactionItem,
+    AppendLedgerEntryCommand, AppendLedgerEntryOutcome, CompensateLedgerFenceCommand,
+    CompensateLedgerFenceOutcome, ExpirePointsLotsCommand, ExpirePointsLotsOutcome,
+    PointsLotMismatchItem, PointsReconciliationQuery, PointsReconciliationSnapshot,
+    WalletAccountItem, WalletTransactionItem,
 };
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceMoney, CommerceRequestHash,
@@ -25,7 +26,10 @@ use sqlx::PgPool;
 use crate::api_response::{
     map_service_error, success_created_item, success_item, unauthorized, validation,
 };
-use crate::subject::{backend_runtime_subject_from_extension, ensure_backend_owner_user_allowed};
+use crate::subject::{
+    backend_runtime_subject_from_extension, ensure_backend_organization_allowed,
+    ensure_backend_owner_user_allowed,
+};
 
 pub type CommerceLedgerWriteFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
@@ -36,6 +40,12 @@ pub trait CommerceAccountLedgerWriteStore: Send + Sync {
         command: AppendLedgerEntryCommand,
         request_hash: CommerceRequestHash,
     ) -> CommerceLedgerWriteFuture<'a, AppendLedgerEntryOutcome>;
+
+    fn compensate_ledger_fence<'a>(
+        &'a self,
+        command: CompensateLedgerFenceCommand,
+        request_hash: CommerceRequestHash,
+    ) -> CommerceLedgerWriteFuture<'a, CompensateLedgerFenceOutcome>;
 
     fn expire_points_lots<'a>(
         &'a self,
@@ -84,6 +94,34 @@ struct CreateWalletAdjustmentRequest {
     /// Account purpose (defaults to GENERAL). SETTLEMENT for partner revenue.
     #[serde(default)]
     account_purpose: Option<String>,
+    #[serde(default)]
+    fencing_key: Option<String>,
+    #[serde(default)]
+    fence_resource_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompensateLedgerFenceRequest {
+    tenant_id: String,
+    organization_id: String,
+    owner_user_id: String,
+    resource_id: String,
+    fencing_key: String,
+    compensates_idempotency_key: String,
+    #[serde(default)]
+    superseded_by_fencing_key: Option<String>,
+    request_no: String,
+    idempotency_key: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompensateLedgerFenceResponse {
+    accepted: bool,
+    replayed: bool,
+    credit_applied: bool,
+    compensation_ledger_entry_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -199,6 +237,14 @@ impl CommerceAccountLedgerWriteStore for PostgresCommerceAccountStore {
         Box::pin(async move { self.append_ledger_entry(command, request_hash).await })
     }
 
+    fn compensate_ledger_fence<'a>(
+        &'a self,
+        command: CompensateLedgerFenceCommand,
+        request_hash: CommerceRequestHash,
+    ) -> CommerceLedgerWriteFuture<'a, CompensateLedgerFenceOutcome> {
+        Box::pin(async move { self.compensate_ledger_fence(command, request_hash).await })
+    }
+
     fn expire_points_lots<'a>(
         &'a self,
         command: ExpirePointsLotsCommand,
@@ -224,6 +270,10 @@ pub fn build_backend_wallet_router(store: Arc<dyn CommerceAccountLedgerWriteStor
         .route(
             "/backend/v3/api/wallet/adjustments",
             post(create_wallet_adjustment),
+        )
+        .route(
+            "/backend/v3/api/wallet/fulfillment_fences/compensate",
+            post(compensate_ledger_fence),
         )
         .route(
             "/backend/v3/api/wallet/adjustments/cash",
@@ -431,6 +481,28 @@ async fn create_wallet_adjustment_with_asset(
         Ok(command) => command,
         Err(error) => return map_service_error(Some(&ctx), error),
     };
+    if body.fencing_key.is_some() {
+        if let Some(iam) = iam_context.as_ref() {
+            let organization_id = body.organization_id.as_deref().unwrap_or("0");
+            if let Err(message) = ensure_backend_organization_allowed(iam, organization_id) {
+                return validation(Some(&ctx), message);
+            }
+        }
+    }
+    if let (Some(key), Some(resource_id)) = (
+        body.fencing_key.as_deref(),
+        body.fence_resource_id.as_deref(),
+    ) {
+        command = match command.with_fence(key, resource_id) {
+            Ok(command) => command,
+            Err(error) => return map_service_error(Some(&ctx), error),
+        };
+    } else if body.fencing_key.is_some() || body.fence_resource_id.is_some() {
+        return validation(
+            Some(&ctx),
+            "fencingKey and fenceResourceId must be provided together",
+        );
+    }
     if let (Some(owner_type), Some(account_purpose)) =
         (body.owner_type.as_deref(), body.account_purpose.as_deref())
     {
@@ -450,6 +522,71 @@ async fn create_wallet_adjustment_with_asset(
                 replayed: outcome.replayed,
                 account: map_wallet_account(outcome.account),
                 ledger_entry: map_wallet_transaction(outcome.ledger_entry),
+            },
+        ),
+        Err(error) => map_service_error(Some(&ctx), error),
+    }
+}
+
+async fn compensate_ledger_fence(
+    State(state): State<BackendWalletState>,
+    request_context: Extension<WebRequestContext>,
+    runtime_context: Option<Extension<IamAppContext>>,
+    body: axum::Json<CompensateLedgerFenceRequest>,
+) -> Response {
+    let ctx = request_context.0;
+    let iam_context = runtime_context
+        .as_ref()
+        .map(|Extension(context)| context.clone());
+    let subject = match backend_runtime_subject_from_extension(runtime_context) {
+        Ok(subject) => subject,
+        Err(message) => return unauthorized(Some(&ctx), message),
+    };
+    if body.tenant_id.trim() != subject.tenant_id {
+        return validation(
+            Some(&ctx),
+            "tenant_id must match authenticated runtime tenant",
+        );
+    }
+    if let Some(iam) = iam_context.as_ref() {
+        if let Err(message) = ensure_backend_owner_user_allowed(iam, body.owner_user_id.trim()) {
+            return validation(Some(&ctx), message);
+        }
+        if let Err(message) = ensure_backend_organization_allowed(iam, body.organization_id.trim())
+        {
+            return validation(Some(&ctx), message);
+        }
+    }
+    let command = match CompensateLedgerFenceCommand::new(
+        body.tenant_id.trim(),
+        body.organization_id.trim(),
+        body.owner_user_id.trim(),
+        body.resource_id.trim(),
+        body.fencing_key.trim(),
+        body.compensates_idempotency_key.trim(),
+        body.superseded_by_fencing_key.as_deref(),
+        body.request_no.trim(),
+        body.idempotency_key.trim(),
+    ) {
+        Ok(command) => command,
+        Err(error) => return map_service_error(Some(&ctx), error),
+    };
+    let request_hash = match request_hash_from_body(&body.0) {
+        Ok(request_hash) => request_hash,
+        Err(error) => return map_service_error(Some(&ctx), error),
+    };
+    match state
+        .store
+        .compensate_ledger_fence(command, request_hash)
+        .await
+    {
+        Ok(outcome) => success_item(
+            Some(&ctx),
+            CompensateLedgerFenceResponse {
+                accepted: outcome.accepted,
+                replayed: outcome.replayed,
+                credit_applied: outcome.credit_applied,
+                compensation_ledger_entry_id: outcome.compensation_ledger_entry_id,
             },
         ),
         Err(error) => map_service_error(Some(&ctx), error),
@@ -560,8 +697,8 @@ fn map_points_mismatch(value: PointsLotMismatchItem) -> PointsLotMismatchRespons
     }
 }
 
-fn request_hash_from_body(
-    body: &CreateWalletAdjustmentRequest,
+fn request_hash_from_body<T: Serialize>(
+    body: &T,
 ) -> Result<CommerceRequestHash, CommerceServiceError> {
     let canonical = serde_json::to_string(body).map_err(|error| {
         CommerceServiceError::validation(format!("request body is invalid: {error}"))
@@ -675,5 +812,66 @@ mod tests {
             json!("90")
         );
         assert_eq!(reconciliation["mismatches"][0]["delta"], json!("-10"));
+    }
+
+    #[test]
+    fn compensation_contract_serializes_camel_case_and_optional_ledger_id() {
+        let request = CompensateLedgerFenceRequest {
+            tenant_id: "1".to_owned(),
+            organization_id: "2".to_owned(),
+            owner_user_id: "3".to_owned(),
+            resource_id: "order-1".to_owned(),
+            fencing_key: "generation-1".to_owned(),
+            compensates_idempotency_key: "credit-1".to_owned(),
+            superseded_by_fencing_key: Some("generation-2".to_owned()),
+            request_no: "compensation-request-1".to_owned(),
+            idempotency_key: "compensation-1".to_owned(),
+        };
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(value["supersededByFencingKey"], json!("generation-2"));
+        assert_eq!(value["compensatesIdempotencyKey"], json!("credit-1"));
+        assert!(value.get("superseded_by_fencing_key").is_none());
+        let response = serde_json::to_value(CompensateLedgerFenceResponse {
+            accepted: true,
+            replayed: false,
+            credit_applied: false,
+            compensation_ledger_entry_id: None,
+        })
+        .unwrap();
+        assert_eq!(
+            response,
+            json!({
+                "accepted": true, "replayed": false, "creditApplied": false,
+                "compensationLedgerEntryId": null,
+            })
+        );
+    }
+
+    #[test]
+    fn adjustment_fence_fields_are_optional_and_camel_case() {
+        let value = serde_json::to_value(CreateWalletAdjustmentRequest {
+            tenant_id: "1".to_owned(),
+            organization_id: None,
+            owner_user_id: "3".to_owned(),
+            account_id: None,
+            asset_type: "cash".to_owned(),
+            currency_code: Some("CNY".to_owned()),
+            direction: "credit".to_owned(),
+            amount: "100".to_owned(),
+            business_type: "order_credit".to_owned(),
+            transaction_no: "tx-1".to_owned(),
+            request_no: "request-1".to_owned(),
+            idempotency_key: "credit-1".to_owned(),
+            expires_at: None,
+            reversed_ledger_id: None,
+            owner_type: None,
+            account_purpose: None,
+            fencing_key: Some("generation-1".to_owned()),
+            fence_resource_id: Some("order-1".to_owned()),
+        })
+        .unwrap();
+        assert_eq!(value["fencingKey"], json!("generation-1"));
+        assert_eq!(value["fenceResourceId"], json!("order-1"));
+        assert!(value.get("fencing_key").is_none());
     }
 }

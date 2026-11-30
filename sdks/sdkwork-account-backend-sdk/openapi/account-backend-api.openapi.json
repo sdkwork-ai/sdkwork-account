@@ -155,6 +155,54 @@
         "parameters": []
       }
     },
+    "/backend/v3/api/wallet/fulfillment_fences/compensate": {
+      "post": {
+        "tags": [
+          "wallet"
+        ],
+        "operationId": "fulfillmentFences.compensate",
+        "description": "Compensates a fenced credit exactly once, or seals an absent credit without creating a ledger entry.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompensateLedgerFenceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompensateLedgerFenceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "parameters": []
+      }
+    },
     "/backend/v3/api/wallet/adjustments/cash": {
       "post": {
         "tags": [
@@ -1768,6 +1816,99 @@
           "reversedLedgerId": {
             "type": "string",
             "description": "Optional original ledger entry id when posting a compensating adjustment."
+          },
+          "fencingKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional fulfillment generation; valid only for credit and paired with fenceResourceId."
+          },
+          "fenceResourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Stable resource identity scoped by tenant, organization, owner type and owner id."
+          }
+        }
+      },
+      "CompensateLedgerFenceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tenantId",
+          "organizationId",
+          "ownerUserId",
+          "resourceId",
+          "fencingKey",
+          "compensatesIdempotencyKey",
+          "requestNo",
+          "idempotencyKey"
+        ],
+        "properties": {
+          "tenantId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "organizationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ownerUserId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "fencingKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "compensatesIdempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "supersededByFencingKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "requestNo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "CompensateLedgerFenceResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "data",
+          "traceId"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              0
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/CompensateLedgerFenceData"
+          },
+          "traceId": {
+            "type": "string"
           }
         }
       },
@@ -3025,6 +3166,42 @@
         "properties": {
           "item": {
             "$ref": "#/components/schemas/PointsReconciliationResult"
+          }
+        }
+      },
+      "CompensateLedgerFenceResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accepted",
+          "replayed",
+          "creditApplied",
+          "compensationLedgerEntryId"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "creditApplied": {
+            "type": "boolean"
+          },
+          "compensationLedgerEntryId": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CompensateLedgerFenceData": {
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/CompensateLedgerFenceResult"
           }
         }
       },

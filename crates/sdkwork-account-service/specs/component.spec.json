@@ -103,7 +103,8 @@
     }
   ],
   "contracts": {
-    "publicExports": [],
+    "publicExports": ["AppendLedgerEntryCommand", "CompensateLedgerFenceCommand", "CompensateLedgerFenceOutcome", "AccountLedgerFenceCompensationPort"],
+    "providedPorts": [{"name": "account.ledger.fence.compensation", "export": "AccountLedgerFenceCompensationPort"}],
     "runtimeEntrypoints": [
       "Cargo.toml"
     ],

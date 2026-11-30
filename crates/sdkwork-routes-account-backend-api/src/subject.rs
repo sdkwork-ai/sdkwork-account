@@ -1,5 +1,7 @@
 use axum::Extension;
-use sdkwork_iam_context_service::{IamAppContext, LoginScope};
+use sdkwork_iam_context_service::{
+    normalize_resolved_organization_scope, IamAppContext, LoginScope,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct BackendRuntimeSubject {
@@ -22,6 +24,18 @@ pub(crate) fn backend_runtime_subject_from_iam(
     let _user_id = required_context_text(&context.user_id, "user_id")?;
 
     Ok(BackendRuntimeSubject { tenant_id })
+}
+
+/// Ensures organization-scoped ledger writes stay inside the authenticated organization.
+pub(crate) fn ensure_backend_organization_allowed(
+    context: &IamAppContext,
+    organization_id: &str,
+) -> Result<(), String> {
+    let expected = normalize_resolved_organization_scope(context.organization_id.as_deref());
+    if organization_id.trim() != expected {
+        return Err("organization_id must match authenticated runtime organization".to_owned());
+    }
+    Ok(())
 }
 
 /// Ensures backend write commands target an owner the caller may act on.
@@ -63,7 +77,7 @@ mod tests {
         AuthLevel, DeploymentMode, Environment, IamAppContext, LoginScope,
     };
 
-    use super::ensure_backend_owner_user_allowed;
+    use super::{ensure_backend_organization_allowed, ensure_backend_owner_user_allowed};
 
     fn context_with_scope(login_scope: LoginScope, user_id: &str) -> IamAppContext {
         let mut context = IamAppContext::new(
@@ -86,6 +100,17 @@ mod tests {
     fn organization_scope_allows_any_owner_in_tenant() {
         let context = context_with_scope(LoginScope::Organization, "service-bot");
         ensure_backend_owner_user_allowed(&context, "user-42").expect("org scope allows");
+    }
+
+    #[test]
+    fn organization_scope_rejects_a_different_organization() {
+        let mut context = context_with_scope(LoginScope::Organization, "service-bot");
+        context.organization_id = Some("org-7".to_owned());
+        ensure_backend_organization_allowed(&context, "org-7").expect("same organization");
+        assert!(ensure_backend_organization_allowed(&context, "org-8").is_err());
+        let tenant_context = context_with_scope(LoginScope::Tenant, "user-42");
+        ensure_backend_organization_allowed(&tenant_context, "0").expect("tenant sentinel");
+        assert!(ensure_backend_organization_allowed(&tenant_context, "org-7").is_err());
     }
 
     #[test]

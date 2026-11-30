@@ -1,7 +1,7 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AuthorizeWalletBillingRequest, CreateAccountHoldRequest, CreateAccountTransferRequest, CreateWalletAdjustmentRequest, DispatchOutboxRequest, DispatchOutboxResult, ExpireExpiredHoldsRequest, ExpireExpiredHoldsResult, ExpirePointsLotsRequest, ExpirePointsLotsResult, PointsReconciliationRequest, PointsReconciliationResult, ReleaseAccountHoldRequest, SettleAccountHoldRequest, UpsertWalletBillingPolicyRequest, WalletAccountListData, WalletAdjustmentResult, WalletBillingAdmission, WalletBillingPolicy, WalletBillingPolicyListResponse, WalletHealthItem, WalletHoldMutationResult, WalletLedgerEntryListData, WalletPointsLotListData, WalletTransferMutationResult } from '../types';
+import type { AuthorizeWalletBillingRequest, CompensateLedgerFenceRequest, CompensateLedgerFenceResult, CreateAccountHoldRequest, CreateAccountTransferRequest, CreateWalletAdjustmentRequest, DispatchOutboxRequest, DispatchOutboxResult, ExpireExpiredHoldsRequest, ExpireExpiredHoldsResult, ExpirePointsLotsRequest, ExpirePointsLotsResult, PointsReconciliationRequest, PointsReconciliationResult, ReleaseAccountHoldRequest, SettleAccountHoldRequest, UpsertWalletBillingPolicyRequest, WalletAccountListData, WalletAdjustmentResult, WalletBillingAdmission, WalletBillingPolicy, WalletBillingPolicyListResponse, WalletHealthItem, WalletHoldMutationResult, WalletLedgerEntryListData, WalletPointsLotListData, WalletTransferMutationResult } from '../types';
 
 
 export interface WalletLedgerEntriesListParams {
@@ -208,6 +208,19 @@ async reconciliation(body: PointsReconciliationRequest, requestOptions?: ApiRequ
   }
 }
 
+export class WalletFulfillmentFencesApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+async compensate(body: CompensateLedgerFenceRequest, requestOptions?: ApiRequestOptions): Promise<CompensateLedgerFenceResult> {
+    return this.client.request<CompensateLedgerFenceResult>(backendApiPath(`/wallet/fulfillment_fences/compensate`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+}
+
 export class WalletAdjustmentsPointsApi {
   private client: HttpClient;
 
@@ -281,6 +294,7 @@ export class WalletApi {
   public readonly health: WalletHealthApi;
   public readonly outbox: WalletOutboxApi;
   public readonly adjustments: WalletAdjustmentsApi;
+  public readonly fulfillmentFences: WalletFulfillmentFencesApi;
   public readonly points: WalletPointsApi;
   public readonly holds: WalletHoldsApi;
   public readonly transfers: WalletTransfersApi;
@@ -292,6 +306,7 @@ export class WalletApi {
     this.health = new WalletHealthApi(client);
     this.outbox = new WalletOutboxApi(client);
     this.adjustments = new WalletAdjustmentsApi(client);
+    this.fulfillmentFences = new WalletFulfillmentFencesApi(client);
     this.points = new WalletPointsApi(client);
     this.holds = new WalletHoldsApi(client);
     this.transfers = new WalletTransfersApi(client);

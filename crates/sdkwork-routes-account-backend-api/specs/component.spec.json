@@ -80,6 +80,7 @@
       "wrap_router_with_web_framework_from_env"
     ],
     "routeManifest": "../../apis/backend-api/account/account-backend-api.openapi.json",
+    "routes": ["POST /backend/v3/api/wallet/fulfillment_fences/compensate"],
     "sdkClients": [],
     "sdkDependencies": [],
     "dependencyApiExports": [],

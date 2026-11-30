@@ -22,9 +22,33 @@ pub struct AppendLedgerEntryCommand {
     pub owner_type: Option<String>,
     /// Account purpose (defaults to GENERAL when None).
     pub account_purpose: Option<String>,
+    /// Cross-service fulfillment generation. Must be paired with `fence_resource_id`.
+    pub fencing_key: Option<String>,
+    /// Stable resource identity within the owner scope.
+    pub fence_resource_id: Option<String>,
 }
 
 impl AppendLedgerEntryCommand {
+    /// Enables cross-service fulfillment fencing for a credit. Debits cannot be fenced.
+    pub fn with_fence(
+        mut self,
+        fencing_key: &str,
+        fence_resource_id: &str,
+    ) -> Result<Self, CommerceServiceError> {
+        if self.direction != CommerceLedgerDirection::Credit {
+            return Err(CommerceServiceError::validation(
+                "fencing_key and fence_resource_id are only valid for credit",
+            ));
+        }
+        self.fencing_key = Some(required_bounded_text("fencing_key", fencing_key, 200)?);
+        self.fence_resource_id = Some(required_bounded_text(
+            "fence_resource_id",
+            fence_resource_id,
+            200,
+        )?);
+        Ok(self)
+    }
+
     /// Set the account subject (owner type + account purpose) for non-user
     /// accounts (e.g. PARTNER settlement accounts). None keeps USER/GENERAL.
     pub fn with_account_subject(mut self, owner_type: &str, account_purpose: &str) -> Self {
@@ -358,8 +382,73 @@ impl AppendLedgerEntryCommand {
             transaction_no: required_text("transaction_no", transaction_no)?,
             owner_type: None,
             account_purpose: None,
+            fencing_key: None,
+            fence_resource_id: None,
         })
     }
+}
+
+/// Compensates or supersedes one durable credit fulfillment generation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CompensateLedgerFenceCommand {
+    pub tenant_id: String,
+    pub organization_id: String,
+    pub owner_user_id: String,
+    pub resource_id: String,
+    pub fencing_key: String,
+    pub compensates_idempotency_key: String,
+    pub superseded_by_fencing_key: Option<String>,
+    pub request_no: String,
+    pub idempotency_key: String,
+}
+
+impl CompensateLedgerFenceCommand {
+    /// Validates the subject, generation, and retry identity before persistence.
+    pub fn new(
+        tenant_id: &str,
+        organization_id: &str,
+        owner_user_id: &str,
+        resource_id: &str,
+        fencing_key: &str,
+        compensates_idempotency_key: &str,
+        superseded_by_fencing_key: Option<&str>,
+        request_no: &str,
+        idempotency_key: &str,
+    ) -> Result<Self, CommerceServiceError> {
+        let fencing_key = required_bounded_text("fencing_key", fencing_key, 200)?;
+        let superseded_by_fencing_key = superseded_by_fencing_key
+            .map(|key| required_bounded_text("superseded_by_fencing_key", key, 200))
+            .transpose()?;
+        if superseded_by_fencing_key.as_deref() == Some(fencing_key.as_str()) {
+            return Err(CommerceServiceError::validation(
+                "superseded_by_fencing_key must differ from fencing_key",
+            ));
+        }
+        Ok(Self {
+            tenant_id: required_text("tenant_id", tenant_id)?,
+            organization_id: required_text("organization_id", organization_id)?,
+            owner_user_id: required_text("owner_user_id", owner_user_id)?,
+            resource_id: required_bounded_text("resource_id", resource_id, 200)?,
+            fencing_key,
+            compensates_idempotency_key: required_bounded_text(
+                "compensates_idempotency_key",
+                compensates_idempotency_key,
+                200,
+            )?,
+            superseded_by_fencing_key,
+            request_no: required_bounded_text("request_no", request_no, 128)?,
+            idempotency_key: required_bounded_text("idempotency_key", idempotency_key, 200)?,
+        })
+    }
+}
+
+/// Result of an idempotent fence compensation, including a no-op absent credit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CompensateLedgerFenceOutcome {
+    pub accepted: bool,
+    pub replayed: bool,
+    pub credit_applied: bool,
+    pub compensation_ledger_entry_id: Option<String>,
 }
 
 fn optional_account_id(value: &str) -> String {
@@ -369,6 +458,20 @@ fn optional_account_id(value: &str) -> String {
 fn required_text(field_name: &str, value: &str) -> Result<String, CommerceServiceError> {
     crate::validation::require_non_empty(field_name, value)?;
     Ok(value.trim().to_string())
+}
+
+fn required_bounded_text(
+    field_name: &str,
+    value: &str,
+    max_len: usize,
+) -> Result<String, CommerceServiceError> {
+    let value = required_text(field_name, value)?;
+    if value.chars().count() > max_len {
+        return Err(CommerceServiceError::validation(format!(
+            "{field_name} must not exceed {max_len} characters",
+        )));
+    }
+    Ok(value)
 }
 
 fn optional_text(value: Option<&str>) -> Option<String> {

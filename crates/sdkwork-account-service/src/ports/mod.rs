@@ -4,9 +4,10 @@ use std::pin::Pin;
 use crate::{
     AccountLedgerQuery, AccountSummary, AccountSummaryQuery, AppendLedgerEntryCommand,
     AppendLedgerEntryOutcome, BillingAuthorizationQuery, BillingHistoryItem,
-    BillingHistoryListQuery, BillingPolicyItem, BillingPolicyResolveQuery, LedgerEntryDraft,
-    StoreListPage, WalletAccountItem, WalletAccountListQuery, WalletOperation,
-    WalletOperationQuery, WalletOverview, WalletTransactionDetailQuery, WalletTransactionItem,
+    BillingHistoryListQuery, BillingPolicyItem, BillingPolicyResolveQuery,
+    CompensateLedgerFenceCommand, CompensateLedgerFenceOutcome, LedgerEntryDraft, StoreListPage,
+    WalletAccountItem, WalletAccountListQuery, WalletOperation, WalletOperationQuery,
+    WalletOverview, WalletTransactionDetailQuery, WalletTransactionItem,
     WalletTransactionListQuery,
 };
 use sdkwork_contract_service::CommerceRequestHash;
@@ -77,6 +78,21 @@ pub trait AccountLedgerAppendPort: Send + Sync + std::fmt::Debug {
     ) -> AccountLedgerAppendFuture<'a>;
 }
 
+/// Async, transactionally fenced compensation of a cross-service ledger credit.
+pub type AccountLedgerFenceCompensationFuture<'a> = Pin<
+    Box<
+        dyn Future<Output = Result<CompensateLedgerFenceOutcome, CommerceServiceError>> + Send + 'a,
+    >,
+>;
+
+pub trait AccountLedgerFenceCompensationPort: Send + Sync + std::fmt::Debug {
+    fn compensate_ledger_fence<'a>(
+        &'a self,
+        command: CompensateLedgerFenceCommand,
+        request_hash: CommerceRequestHash,
+    ) -> AccountLedgerFenceCompensationFuture<'a>;
+}
+
 pub trait BillingHistoryReadPort {
     fn list_billing_history(
         &self,
@@ -88,6 +104,7 @@ pub const ACCOUNT_REPOSITORY_PORT: &str = "account.repository";
 pub const ACCOUNT_WALLET_READ_PORT: &str = "account.wallet.read";
 pub const ACCOUNT_LEDGER_WRITE_PORT: &str = "account.ledger.write";
 pub const ACCOUNT_LEDGER_APPEND_PORT: &str = "account.ledger.append";
+pub const ACCOUNT_LEDGER_FENCE_COMPENSATION_PORT: &str = "account.ledger.fence.compensation";
 pub const BILLING_HISTORY_READ_PORT: &str = "billing.history.read";
 pub const IDEMPOTENCY_REPOSITORY_PORT: &str = "idempotency.repository";
 

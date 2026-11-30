@@ -23,7 +23,7 @@
   "contracts": {
     "layerRole": "backend-repository",
     "publicExports": ["."],
-    "providedPorts": [{"name": "accountRepository", "export": "."}],
+    "providedPorts": [{"name": "accountRepository", "export": "."}, {"name": "account.ledger.fence.compensation", "export": "."}],
     "requiredPorts": [{"name": "processSnowflakeGenerator", "export": "."}],
     "runtimeEntrypoints": ["bootstrap_and_install_account_id_generator"],
     "routeManifest": null,

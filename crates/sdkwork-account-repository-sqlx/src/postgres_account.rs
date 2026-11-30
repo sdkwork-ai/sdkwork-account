@@ -2,17 +2,17 @@ use chrono::{DateTime, Utc};
 use sdkwork_account_service::{
     AccountBalance, AccountLedgerAppendPort, AccountSummary, AccountSummaryQuery,
     AccountSummarySnapshot, AppendLedgerEntryCommand, AppendLedgerEntryOutcome,
-    OutboxDispatchOutcome, PointsAccountSnapshot, PointsLotItem, PointsLotListQuery, StoreListPage,
-    WalletAccountItem, WalletAccountListQuery, WalletOperation, WalletOperationQuery,
-    WalletOverview, WalletTransactionDetailQuery, WalletTransactionItem,
-    WalletTransactionListQuery,
+    CompensateLedgerFenceCommand, CompensateLedgerFenceOutcome, OutboxDispatchOutcome,
+    PointsAccountSnapshot, PointsLotItem, PointsLotListQuery, StoreListPage, WalletAccountItem,
+    WalletAccountListQuery, WalletOperation, WalletOperationQuery, WalletOverview,
+    WalletTransactionDetailQuery, WalletTransactionItem, WalletTransactionListQuery,
 };
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceMoney, CommercePoints,
     CommerceRequestHash, CommerceServiceError,
 };
-use sdkwork_utils_rust::LIST_TOTAL_SQL_COLUMN;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sdkwork_utils_rust::{sha256_hash, LIST_TOTAL_SQL_COLUMN};
+use sqlx::{FromRow, PgPool, Postgres, Row, Transaction};
 
 use crate::store::{
     account_guard::{ensure_points_lot_debit_complete, require_positive_amount},
@@ -44,6 +44,623 @@ impl AccountLedgerAppendPort for PostgresCommerceAccountStore {
             request_hash,
         ))
     }
+}
+
+impl sdkwork_account_service::AccountLedgerFenceCompensationPort for PostgresCommerceAccountStore {
+    fn compensate_ledger_fence<'a>(
+        &'a self,
+        command: CompensateLedgerFenceCommand,
+        request_hash: CommerceRequestHash,
+    ) -> sdkwork_account_service::AccountLedgerFenceCompensationFuture<'a> {
+        Box::pin(PostgresCommerceAccountStore::compensate_ledger_fence(
+            self,
+            command,
+            request_hash,
+        ))
+    }
+}
+
+#[derive(Debug)]
+struct LedgerFenceRow {
+    id: i64,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_type: String,
+    owner_id: i64,
+    resource_id: String,
+    fencing_key: String,
+    status: String,
+    version: i64,
+    account_id: Option<i64>,
+    asset_code: Option<String>,
+    currency_code: Option<String>,
+    amount: Option<i64>,
+    credit_idempotency_key: Option<String>,
+    credit_request_no: Option<String>,
+    credit_ledger_id: Option<i64>,
+    credit_transaction_no: Option<String>,
+    compensates_idempotency_key: Option<String>,
+    compensation_ledger_id: Option<i64>,
+    superseded_by_fencing_key: Option<String>,
+}
+
+impl<'r> FromRow<'r, sqlx::postgres::PgRow> for LedgerFenceRow {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            tenant_id: row.try_get("tenant_id")?,
+            organization_id: row.try_get("organization_id")?,
+            owner_type: row.try_get("owner_type")?,
+            owner_id: row.try_get("owner_id")?,
+            resource_id: row.try_get("resource_id")?,
+            fencing_key: row.try_get("fencing_key")?,
+            status: row.try_get("status")?,
+            version: row.try_get("version")?,
+            account_id: row.try_get("account_id")?,
+            asset_code: row.try_get("asset_code")?,
+            currency_code: row.try_get("currency_code")?,
+            amount: row.try_get("amount")?,
+            credit_idempotency_key: row.try_get("credit_idempotency_key")?,
+            credit_request_no: row.try_get("credit_request_no")?,
+            credit_ledger_id: row.try_get("credit_ledger_id")?,
+            credit_transaction_no: row.try_get("credit_transaction_no")?,
+            compensates_idempotency_key: row.try_get("compensates_idempotency_key")?,
+            compensation_ledger_id: row.try_get("compensation_ledger_id")?,
+            superseded_by_fencing_key: row.try_get("superseded_by_fencing_key")?,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct FenceEventRow {
+    fence_id: i64,
+    request_hash: String,
+    credit_applied: bool,
+    ledger_id: Option<i64>,
+}
+
+impl<'r> FromRow<'r, sqlx::postgres::PgRow> for FenceEventRow {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            fence_id: row.try_get("fence_id")?,
+            request_hash: row.try_get("request_hash")?,
+            credit_applied: row.try_get("credit_applied")?,
+            ledger_id: row.try_get("ledger_id")?,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct FenceCreditRow {
+    ledger_id: i64,
+    account_id: i64,
+    asset_code: String,
+    currency_code: String,
+    amount: i64,
+    business_type: String,
+    business_no: String,
+    request_no: String,
+    owner_type: String,
+}
+
+impl<'r> FromRow<'r, sqlx::postgres::PgRow> for FenceCreditRow {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            ledger_id: row.try_get("ledger_id")?,
+            account_id: row.try_get("account_id")?,
+            asset_code: row.try_get("asset_code")?,
+            currency_code: row.try_get("currency_code")?,
+            amount: row.try_get("amount")?,
+            business_type: row.try_get("business_type")?,
+            business_no: row.try_get("business_no")?,
+            request_no: row.try_get("request_no")?,
+            owner_type: row.try_get("owner_type")?,
+        })
+    }
+}
+
+fn validate_fenced_append(command: &AppendLedgerEntryCommand) -> Result<(), CommerceServiceError> {
+    match (
+        command.fencing_key.as_deref(),
+        command.fence_resource_id.as_deref(),
+    ) {
+        (None, None) => Ok(()),
+        (Some(_), Some(_)) if command.direction == CommerceLedgerDirection::Credit => {
+            if command.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER) != OWNER_TYPE_USER {
+                return Err(CommerceServiceError::validation(
+                    "ledger fulfillment fences only support user-owned credits",
+                ));
+            }
+            Ok(())
+        }
+        (Some(_), Some(_)) => Err(CommerceServiceError::validation(
+            "fencing_key and fence_resource_id are only valid for credit",
+        )),
+        _ => Err(CommerceServiceError::validation(
+            "fencing_key and fence_resource_id must be provided together",
+        )),
+    }
+}
+
+async fn lock_or_create_fence(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_type: &str,
+    owner_id: i64,
+    resource_id: &str,
+    fencing_key: &str,
+    compensates_idempotency_key: &str,
+) -> Result<LedgerFenceRow, CommerceServiceError> {
+    sqlx::query(
+        "INSERT INTO acct_ledger_fulfillment_fence
+            (id, uuid, tenant_id, organization_id, owner_type, owner_id, resource_id,
+             fencing_key, status, version, compensates_idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', 0, $9)
+         ON CONFLICT (tenant_id, organization_id, owner_type, owner_id, resource_id) DO NOTHING",
+    )
+    .bind(next_entity_id()?)
+    .bind(next_entity_uuid())
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_type)
+    .bind(owner_id)
+    .bind(resource_id)
+    .bind(fencing_key)
+    .bind(compensates_idempotency_key)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to create ledger fulfillment fence", error))?;
+    lock_fence_scope(
+        tx,
+        tenant_id,
+        organization_id,
+        owner_type,
+        owner_id,
+        resource_id,
+    )
+    .await
+}
+
+async fn lock_fence_scope(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_type: &str,
+    owner_id: i64,
+    resource_id: &str,
+) -> Result<LedgerFenceRow, CommerceServiceError> {
+    sqlx::query_as::<_, LedgerFenceRow>(
+        "SELECT id, tenant_id, organization_id, owner_type, owner_id, resource_id, fencing_key,
+                status, version, account_id, asset_code, currency_code, amount,
+                credit_idempotency_key, credit_request_no, credit_ledger_id, credit_transaction_no,
+                compensates_idempotency_key, compensation_ledger_id, superseded_by_fencing_key
+         FROM acct_ledger_fulfillment_fence
+         WHERE tenant_id = $1 AND organization_id = $2 AND owner_type = $3 AND owner_id = $4
+           AND resource_id = $5 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_type)
+    .bind(owner_id)
+    .bind(resource_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to lock ledger fulfillment fence", error))?
+    .ok_or_else(|| CommerceServiceError::storage("ledger fulfillment fence disappeared"))
+}
+
+async fn lock_fence_for_credit(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_type: &str,
+    owner_id: i64,
+    resource_id: &str,
+    fencing_key: &str,
+    credit_idempotency_key: &str,
+    request_hash: &str,
+) -> Result<LedgerFenceRow, CommerceServiceError> {
+    let existing = sqlx::query_as::<_, LedgerFenceRow>(
+        "SELECT id, tenant_id, organization_id, owner_type, owner_id, resource_id, fencing_key,
+                status, version, account_id, asset_code, currency_code, amount,
+                credit_idempotency_key, credit_request_no, credit_ledger_id, credit_transaction_no,
+                compensates_idempotency_key, compensation_ledger_id, superseded_by_fencing_key
+         FROM acct_ledger_fulfillment_fence
+         WHERE tenant_id = $1 AND organization_id = $2 AND owner_type = $3 AND owner_id = $4
+           AND resource_id = $5 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_type)
+    .bind(owner_id)
+    .bind(resource_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to lock ledger fulfillment fence", error))?;
+    if let Some(fence) = existing {
+        if fence.status == "active" && fence.fencing_key == fencing_key {
+            if fence
+                .credit_idempotency_key
+                .as_deref()
+                .is_none_or(|value| value == credit_idempotency_key)
+            {
+                return Ok(fence);
+            }
+            return Err(CommerceServiceError::conflict(
+                "ledger fulfillment fence credit conflict",
+            ));
+        }
+        if fence.status == "superseded"
+            && fence.superseded_by_fencing_key.as_deref() == Some(fencing_key)
+        {
+            let update = sqlx::query(
+                "UPDATE acct_ledger_fulfillment_fence SET fencing_key = $1, status = 'active',
+                    version = version + 1, account_id = NULL, asset_code = NULL, currency_code = NULL,
+                    amount = NULL, credit_idempotency_key = NULL, credit_request_no = NULL,
+                    credit_ledger_id = NULL, credit_transaction_no = NULL,
+                    compensates_idempotency_key = NULL, compensation_ledger_id = NULL,
+                    compensation_idempotency_key = NULL, superseded_by_fencing_key = NULL,
+                    updated_at = now() WHERE id = $2 AND version = $3",
+            ).bind(fencing_key).bind(fence.id).bind(fence.version).execute(&mut **tx).await
+                .map_err(|error| store_error("failed to activate successor fence", error))?;
+            require_fence_cas(update.rows_affected())?;
+            let activation_key =
+                shorten_fence_event_key(&format!("activate:{credit_idempotency_key}"));
+            insert_fence_event(
+                tx,
+                &fence,
+                "activated",
+                fencing_key,
+                credit_idempotency_key,
+                &activation_key,
+                request_hash,
+                None,
+                None,
+                None,
+                false,
+                fence.version + 1,
+            )
+            .await?;
+            return lock_fence_scope(
+                tx,
+                tenant_id,
+                organization_id,
+                owner_type,
+                owner_id,
+                resource_id,
+            )
+            .await;
+        }
+        return Err(CommerceServiceError::conflict(
+            "ledger fulfillment fence generation conflict",
+        ));
+    }
+    lock_or_create_fence(
+        tx,
+        tenant_id,
+        organization_id,
+        owner_type,
+        owner_id,
+        resource_id,
+        fencing_key,
+        credit_idempotency_key,
+    )
+    .await
+}
+
+async fn record_credit_on_fence(
+    tx: &mut Transaction<'_, Postgres>,
+    fence: &LedgerFenceRow,
+    command: &AppendLedgerEntryCommand,
+    outcome: &AppendLedgerEntryOutcome,
+    request_hash: &str,
+) -> Result<(), CommerceServiceError> {
+    if outcome.replayed {
+        return Ok(());
+    }
+    let account_id = parse_subject_i64("account_id", &outcome.account.id)?;
+    let ledger_id = parse_subject_i64("ledger_entry_id", &outcome.ledger_entry.id)?;
+    let amount = i64::try_from(parse_amount_minor(outcome.ledger_entry.amount.as_str())?)
+        .map_err(|_| CommerceServiceError::storage("credited fence amount exceeds bigint"))?;
+    let currency = outcome
+        .account
+        .currency_code
+        .clone()
+        .ok_or_else(|| CommerceServiceError::storage("credited account currency is missing"))?;
+    let update = sqlx::query(
+        "UPDATE acct_ledger_fulfillment_fence SET account_id = $1, asset_code = $2,
+            currency_code = $3, amount = $4, credit_idempotency_key = $5,
+            credit_request_no = $6, credit_ledger_id = $7, credit_transaction_no = $8,
+            version = version + 1, updated_at = now() WHERE id = $9 AND version = $10",
+    )
+    .bind(account_id)
+    .bind(outcome.account.asset_type.as_str())
+    .bind(currency)
+    .bind(amount)
+    .bind(&command.idempotency_key)
+    .bind(&command.request_no)
+    .bind(ledger_id)
+    .bind(&command.transaction_no)
+    .bind(fence.id)
+    .bind(fence.version)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to record credited fence", error))?;
+    require_fence_cas(update.rows_affected())?;
+    insert_fence_event(
+        tx,
+        fence,
+        "credited",
+        &fence.fencing_key,
+        &command.request_no,
+        &command.idempotency_key,
+        request_hash,
+        Some(ledger_id),
+        Some(&command.idempotency_key),
+        None,
+        true,
+        fence.version + 1,
+    )
+    .await
+}
+
+fn fence_compensation_matches(
+    fence: &LedgerFenceRow,
+    command: &CompensateLedgerFenceCommand,
+) -> Result<bool, CommerceServiceError> {
+    if fence.fencing_key != command.fencing_key {
+        return Ok(false);
+    }
+    let identity_matches = fence.credit_idempotency_key.as_deref()
+        == Some(command.compensates_idempotency_key.as_str())
+        || fence.compensates_idempotency_key.as_deref()
+            == Some(command.compensates_idempotency_key.as_str());
+    match fence.status.as_str() {
+        "active" => Ok(identity_matches),
+        "compensated" => Ok(identity_matches
+            && (fence.superseded_by_fencing_key.is_none()
+                || fence.superseded_by_fencing_key == command.superseded_by_fencing_key)),
+        "superseded" => Ok(identity_matches
+            && fence.superseded_by_fencing_key == command.superseded_by_fencing_key),
+        _ => Err(CommerceServiceError::storage(
+            "unknown ledger fulfillment fence status",
+        )),
+    }
+}
+
+async fn load_fence_event_by_idempotency(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    idempotency_key: &str,
+) -> Result<Option<FenceEventRow>, CommerceServiceError> {
+    sqlx::query_as::<_, FenceEventRow>(
+        "SELECT fence_id, request_hash, credit_applied, ledger_id
+         FROM acct_ledger_fulfillment_fence_event
+         WHERE tenant_id = $1 AND idempotency_key = $2
+           AND event_type IN ('compensated', 'superseded')",
+    )
+    .bind(tenant_id)
+    .bind(idempotency_key)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to load fence compensation event", error))
+}
+
+async fn load_credit_for_compensation(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_id: i64,
+    idempotency_key: &str,
+) -> Result<Option<FenceCreditRow>, CommerceServiceError> {
+    sqlx::query_as::<_, FenceCreditRow>(
+        "SELECT id AS ledger_id, account_id, asset_code, currency_code, amount, business_type,
+                business_no, request_no, owner_type FROM acct_ledger_entry
+         WHERE tenant_id = $1 AND organization_id = $2 AND owner_id = $3
+           AND idempotency_key = $4 AND direction = 'CREDIT' AND owner_type = 'USER' LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_id)
+    .bind(idempotency_key)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to load credit for fence compensation", error))
+}
+
+fn compensation_append_command(
+    fence: &LedgerFenceRow,
+    credit: &FenceCreditRow,
+    command: &CompensateLedgerFenceCommand,
+) -> Result<AppendLedgerEntryCommand, CommerceServiceError> {
+    let account_id = fence
+        .account_id
+        .ok_or_else(|| CommerceServiceError::conflict("fence account identity is missing"))?;
+    let asset_code = fence
+        .asset_code
+        .as_deref()
+        .ok_or_else(|| CommerceServiceError::conflict("fence asset identity is missing"))?;
+    let currency_code = fence
+        .currency_code
+        .as_deref()
+        .ok_or_else(|| CommerceServiceError::conflict("fence currency identity is missing"))?;
+    let amount = fence
+        .amount
+        .ok_or_else(|| CommerceServiceError::conflict("fence amount identity is missing"))?;
+    if fence.account_id != Some(credit.account_id)
+        || fence.asset_code.as_deref() != Some(credit.asset_code.as_str())
+        || fence.currency_code.as_deref() != Some(credit.currency_code.as_str())
+        || fence.amount != Some(credit.amount)
+    {
+        return Err(CommerceServiceError::conflict(
+            "fence credit snapshot conflict",
+        ));
+    }
+    let business_type = shorten_compensation_business_type(&credit.business_type);
+    let business_no = shorten_compensation_business_no(&format!(
+        "{}:{}:{}",
+        credit.business_no, command.request_no, command.idempotency_key
+    ));
+    Ok(AppendLedgerEntryCommand {
+        account_id: account_id.to_string(),
+        amount: CommerceMoney::new(&amount.to_string())
+            .map_err(CommerceServiceError::validation)?,
+        asset_type: asset_type_from_code(asset_code)?,
+        business_type,
+        currency_code: Some(currency_code.to_owned()),
+        direction: CommerceLedgerDirection::Debit,
+        expires_at: None,
+        idempotency_key: command.idempotency_key.clone(),
+        organization_id: Some(command.organization_id.clone()),
+        owner_user_id: command.owner_user_id.clone(),
+        request_no: command.request_no.clone(),
+        reversed_ledger_id: Some(credit.ledger_id.to_string()),
+        tenant_id: command.tenant_id.clone(),
+        transaction_no: business_no,
+        owner_type: Some(credit.owner_type.clone()),
+        account_purpose: None,
+        fencing_key: None,
+        fence_resource_id: None,
+    })
+}
+
+fn shorten_compensation_business_type(value: &str) -> String {
+    let suffix = ":compensation";
+    if value.len() + suffix.len() <= 64 {
+        return format!("{value}{suffix}");
+    }
+    let mut prefix = String::new();
+    for ch in value.chars() {
+        if prefix.len() + ch.len_utf8() > 38 {
+            break;
+        }
+        prefix.push(ch);
+    }
+    format!("{prefix}_{}{suffix}", &sha256_hash(value.as_bytes())[..12])
+}
+
+fn shorten_compensation_business_no(value: &str) -> String {
+    if value.len() <= 128 {
+        return value.to_owned();
+    }
+    let mut prefix = String::new();
+    for ch in value.chars() {
+        if prefix.len() + ch.len_utf8() > 100 {
+            break;
+        }
+        prefix.push(ch);
+    }
+    format!("{prefix}:{}", &sha256_hash(value.as_bytes())[..24])
+}
+
+fn shorten_fence_event_key(value: &str) -> String {
+    if value.chars().count() <= 200 {
+        return value.to_owned();
+    }
+    let mut prefix = String::new();
+    for ch in value.chars() {
+        if prefix.chars().count() >= 175 {
+            break;
+        }
+        prefix.push(ch);
+    }
+    format!("{prefix}:{}", &sha256_hash(value.as_bytes())[..24])
+}
+
+fn require_fence_cas(rows_affected: u64) -> Result<(), CommerceServiceError> {
+    if rows_affected != 1 {
+        return Err(CommerceServiceError::conflict(
+            "ledger fulfillment fence version conflict",
+        ));
+    }
+    Ok(())
+}
+
+async fn supersede_compensated_fence(
+    tx: &mut Transaction<'_, Postgres>,
+    fence: &mut LedgerFenceRow,
+    command: &CompensateLedgerFenceCommand,
+    request_hash: &str,
+) -> Result<(), CommerceServiceError> {
+    let update = sqlx::query(
+        "UPDATE acct_ledger_fulfillment_fence SET status = 'superseded', version = version + 1,
+            superseded_by_fencing_key = $1, compensation_idempotency_key = $2, updated_at = now()
+         WHERE id = $3 AND version = $4 AND status = 'compensated'",
+    )
+    .bind(command.superseded_by_fencing_key.as_deref())
+    .bind(&command.idempotency_key)
+    .bind(fence.id)
+    .bind(fence.version)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to supersede compensated fence", error))?;
+    require_fence_cas(update.rows_affected())?;
+    insert_fence_event(
+        tx,
+        fence,
+        "superseded",
+        &command.fencing_key,
+        &command.request_no,
+        &command.idempotency_key,
+        request_hash,
+        fence.compensation_ledger_id,
+        Some(&command.compensates_idempotency_key),
+        command.superseded_by_fencing_key.as_deref(),
+        fence.credit_ledger_id.is_some() && fence.compensation_ledger_id.is_some(),
+        fence.version + 1,
+    )
+    .await?;
+    fence.status = "superseded".to_owned();
+    fence.version += 1;
+    fence.superseded_by_fencing_key = command.superseded_by_fencing_key.clone();
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_fence_event(
+    tx: &mut Transaction<'_, Postgres>,
+    fence: &LedgerFenceRow,
+    event_type: &str,
+    fencing_key: &str,
+    request_no: &str,
+    idempotency_key: &str,
+    request_hash: &str,
+    ledger_id: Option<i64>,
+    compensates_idempotency_key: Option<&str>,
+    superseded_by_fencing_key: Option<&str>,
+    credit_applied: bool,
+    fence_version: i64,
+) -> Result<(), CommerceServiceError> {
+    sqlx::query(
+        "INSERT INTO acct_ledger_fulfillment_fence_event
+            (id, uuid, tenant_id, organization_id, fence_id, owner_type, owner_id, resource_id,
+             fencing_key, event_type, request_no, idempotency_key, request_hash, ledger_id,
+             compensates_idempotency_key, superseded_by_fencing_key, credit_applied, fence_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+    )
+    .bind(next_entity_id()?)
+    .bind(next_entity_uuid())
+    .bind(fence.tenant_id)
+    .bind(fence.organization_id)
+    .bind(fence.id)
+    .bind(&fence.owner_type)
+    .bind(fence.owner_id)
+    .bind(&fence.resource_id)
+    .bind(fencing_key)
+    .bind(event_type)
+    .bind(request_no)
+    .bind(idempotency_key)
+    .bind(request_hash)
+    .bind(ledger_id)
+    .bind(compensates_idempotency_key)
+    .bind(superseded_by_fencing_key)
+    .bind(credit_applied)
+    .bind(fence_version)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to append ledger fulfillment fence event", error))?;
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -593,16 +1210,68 @@ impl PostgresCommerceAccountStore {
             .begin()
             .await
             .map_err(|error| store_error("failed to begin ledger transaction", error))?;
-        let now_dt = Utc::now();
-        let now = now_dt.to_rfc3339();
-        let lock_expires = idempotency_lock_expires_at_rfc3339(now_dt);
+        validate_fenced_append(&command)?;
         let tenant_id = parse_subject_i64("tenant_id", &command.tenant_id)?;
         let organization_id = org_id_from_option(command.organization_id.as_deref())?;
         let owner_id = parse_subject_i64("owner_user_id", &command.owner_user_id)?;
+        let owner_type = command
+            .owner_type
+            .as_deref()
+            .unwrap_or(OWNER_TYPE_USER)
+            .to_owned();
+        let fence = match (
+            command.fencing_key.as_deref(),
+            command.fence_resource_id.as_deref(),
+        ) {
+            (Some(key), Some(resource_id)) => Some(
+                lock_fence_for_credit(
+                    &mut tx,
+                    tenant_id,
+                    organization_id,
+                    &owner_type,
+                    owner_id,
+                    resource_id,
+                    key,
+                    &command.idempotency_key,
+                    request_hash.as_str(),
+                )
+                .await?,
+            ),
+            _ => None,
+        };
+        let outcome = Self::append_ledger_entry_in_tx(
+            &mut tx,
+            &command,
+            &request_hash,
+            tenant_id,
+            organization_id,
+            owner_id,
+        )
+        .await?;
+        if let Some(fence) = fence {
+            record_credit_on_fence(&mut tx, &fence, &command, &outcome, request_hash.as_str())
+                .await?;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| store_error("failed to commit ledger transaction", error))?;
+        Ok(outcome)
+    }
 
-        if let Some(row) =
-            load_idempotency_row(&mut tx, tenant_id, &command.idempotency_key).await?
-        {
+    /// Shared by ordinary appends, fenced credits and fence compensation. The
+    /// caller owns the transaction and any fence row lock acquired before entry.
+    async fn append_ledger_entry_in_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        command: &AppendLedgerEntryCommand,
+        request_hash: &CommerceRequestHash,
+        tenant_id: i64,
+        organization_id: i64,
+        owner_id: i64,
+    ) -> Result<AppendLedgerEntryOutcome, CommerceServiceError> {
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let lock_expires = idempotency_lock_expires_at_rfc3339(now_dt);
+        if let Some(row) = load_idempotency_row(tx, tenant_id, &command.idempotency_key).await? {
             match resolve_idempotency_from_row_fields(
                 request_hash.as_str(),
                 &string_cell(&row, "request_hash"),
@@ -611,16 +1280,12 @@ impl PostgresCommerceAccountStore {
                 now_dt,
             )? {
                 IdempotencyRecordAction::Replay => {
-                    let outcome =
-                        load_replayed_outcome(&mut tx, tenant_id, owner_id, &command).await?;
-                    tx.commit()
-                        .await
-                        .map_err(|error| store_error("failed to commit ledger replay", error))?;
+                    let outcome = load_replayed_outcome(tx, tenant_id, owner_id, &command).await?;
                     return Ok(outcome);
                 }
                 IdempotencyRecordAction::ReclaimLock => {
                     crate::postgres_hold::reclaim_idempotency_scoped_public(
-                        &mut tx,
+                        tx,
                         tenant_id,
                         LEDGER_APPEND_SCOPE,
                         &command.idempotency_key,
@@ -632,7 +1297,7 @@ impl PostgresCommerceAccountStore {
             }
         } else {
             insert_idempotency_lock(
-                &mut tx,
+                tx,
                 tenant_id,
                 &command,
                 request_hash.as_str(),
@@ -643,7 +1308,7 @@ impl PostgresCommerceAccountStore {
         }
 
         let mut account = load_or_create_account_for_append(
-            &mut tx,
+            tx,
             &command,
             tenant_id,
             organization_id,
@@ -688,7 +1353,7 @@ impl PostgresCommerceAccountStore {
         .bind(account.version)
         .bind(account.tenant_id)
         .bind(account.organization_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to update commerce account balance", error))?;
         if update.rows_affected() != 1 {
@@ -724,7 +1389,7 @@ impl PostgresCommerceAccountStore {
         .bind(ACCOUNT_STATUS_ACTIVE)
         .bind(&trace_id)
         .bind(&now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to insert journal", error))?;
 
@@ -772,7 +1437,7 @@ impl PostgresCommerceAccountStore {
         .bind(reversed_ledger_id)
         .bind(&trace_id)
         .bind(&now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to append ledger entry", error))?;
 
@@ -790,7 +1455,7 @@ impl PostgresCommerceAccountStore {
         .bind(command.amount.as_str())
         .bind(ledger_id)
         .bind(&now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to insert journal line", error))?;
 
@@ -799,7 +1464,7 @@ impl PostgresCommerceAccountStore {
                 CommerceServiceError::validation("points amount exceeds supported lot range")
             })?;
             apply_points_lot_movement(
-                &mut tx,
+                tx,
                 PointsLotMovementInput {
                     account_id: account.id,
                     amount: lot_amount,
@@ -815,7 +1480,7 @@ impl PostgresCommerceAccountStore {
         }
 
         billing_projection::insert_billing_history_for_ledger_append_postgres(
-            &mut *tx,
+            &mut **tx,
             tenant_id,
             organization_id,
             owner_id,
@@ -826,7 +1491,7 @@ impl PostgresCommerceAccountStore {
         .await?;
 
         insert_ledger_appended_outbox(
-            &mut tx,
+            tx,
             LedgerAppendedOutboxInput {
                 account_id: account.id,
                 account_uuid: &account.uuid,
@@ -860,7 +1525,7 @@ impl PostgresCommerceAccountStore {
         )?;
 
         complete_idempotency(
-            &mut tx,
+            tx,
             tenant_id,
             &command.idempotency_key,
             ledger_id,
@@ -869,14 +1534,166 @@ impl PostgresCommerceAccountStore {
         )
         .await?;
 
-        tx.commit()
-            .await
-            .map_err(|error| store_error("failed to commit ledger transaction", error))?;
-
         Ok(AppendLedgerEntryOutcome::executed(
             account_item,
             ledger_entry,
         ))
+    }
+
+    pub async fn compensate_ledger_fence(
+        &self,
+        command: CompensateLedgerFenceCommand,
+        request_hash: CommerceRequestHash,
+    ) -> Result<CompensateLedgerFenceOutcome, CommerceServiceError> {
+        let mut tx = self.pool.begin().await.map_err(|error| {
+            store_error("failed to begin fence compensation transaction", error)
+        })?;
+        let tenant_id = parse_subject_i64("tenant_id", &command.tenant_id)?;
+        let organization_id = org_id_from_option(Some(&command.organization_id))?;
+        let owner_id = parse_subject_i64("owner_user_id", &command.owner_user_id)?;
+        let mut fence = lock_or_create_fence(
+            &mut tx,
+            tenant_id,
+            organization_id,
+            OWNER_TYPE_USER,
+            owner_id,
+            &command.resource_id,
+            &command.fencing_key,
+            &command.compensates_idempotency_key,
+        )
+        .await?;
+
+        if let Some(event) =
+            load_fence_event_by_idempotency(&mut tx, tenant_id, &command.idempotency_key).await?
+        {
+            if event.fence_id != fence.id || event.request_hash != request_hash.as_str() {
+                return Err(CommerceServiceError::conflict(
+                    "fence compensation idempotency conflict",
+                ));
+            }
+            tx.commit()
+                .await
+                .map_err(|error| store_error("failed to commit fence replay", error))?;
+            return Ok(CompensateLedgerFenceOutcome {
+                accepted: true,
+                replayed: true,
+                credit_applied: event.credit_applied,
+                compensation_ledger_entry_id: event.ledger_id.map(format_i64),
+            });
+        }
+
+        if !fence_compensation_matches(&fence, &command)? {
+            return Err(CommerceServiceError::conflict(
+                "ledger fulfillment fence generation conflict",
+            ));
+        }
+        if fence.status != "active" {
+            let outcome = CompensateLedgerFenceOutcome {
+                accepted: true,
+                replayed: true,
+                credit_applied: fence.credit_ledger_id.is_some()
+                    && fence.compensation_ledger_id.is_some(),
+                compensation_ledger_entry_id: fence.compensation_ledger_id.map(format_i64),
+            };
+            if fence.status == "compensated" && command.superseded_by_fencing_key.is_some() {
+                supersede_compensated_fence(&mut tx, &mut fence, &command, request_hash.as_str())
+                    .await?;
+                tx.commit()
+                    .await
+                    .map_err(|error| store_error("failed to commit fence supersede", error))?;
+                return Ok(outcome);
+            }
+            tx.commit()
+                .await
+                .map_err(|error| store_error("failed to commit fence replay", error))?;
+            return Ok(outcome);
+        }
+
+        let credit = load_credit_for_compensation(
+            &mut tx,
+            tenant_id,
+            organization_id,
+            owner_id,
+            &command.compensates_idempotency_key,
+        )
+        .await?;
+        if let Some(credit) = credit.as_ref() {
+            if fence
+                .credit_ledger_id
+                .is_some_and(|id| id != credit.ledger_id)
+                || fence.credit_request_no.as_deref() != Some(credit.request_no.as_str())
+                || fence.credit_transaction_no.as_deref() != Some(credit.business_no.as_str())
+            {
+                return Err(CommerceServiceError::conflict(
+                    "fence credit identity conflict",
+                ));
+            }
+        }
+        let (credit_applied, compensation_ledger_entry_id) = if let Some(credit) = credit {
+            let debit = compensation_append_command(&fence, &credit, &command)?;
+            let outcome = PostgresCommerceAccountStore::append_ledger_entry_in_tx(
+                &mut tx,
+                &debit,
+                &request_hash,
+                tenant_id,
+                organization_id,
+                owner_id,
+            )
+            .await?;
+            (true, Some(outcome.ledger_entry.id))
+        } else {
+            (false, None)
+        };
+        let status = if command.superseded_by_fencing_key.is_some() {
+            "superseded"
+        } else {
+            "compensated"
+        };
+        let ledger_id = compensation_ledger_entry_id
+            .as_deref()
+            .map(|value| parse_subject_i64("compensation_ledger_entry_id", value))
+            .transpose()?;
+        let update = sqlx::query(
+            "UPDATE acct_ledger_fulfillment_fence SET status = $1, version = version + 1,
+                compensates_idempotency_key = $2, compensation_ledger_id = $3,
+                compensation_idempotency_key = $4, superseded_by_fencing_key = $5,
+                updated_at = now() WHERE id = $6 AND version = $7",
+        )
+        .bind(status)
+        .bind(&command.compensates_idempotency_key)
+        .bind(ledger_id)
+        .bind(&command.idempotency_key)
+        .bind(command.superseded_by_fencing_key.as_deref())
+        .bind(fence.id)
+        .bind(fence.version)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to close ledger fulfillment fence", error))?;
+        require_fence_cas(update.rows_affected())?;
+        insert_fence_event(
+            &mut tx,
+            &fence,
+            status,
+            &command.fencing_key,
+            &command.request_no,
+            &command.idempotency_key,
+            request_hash.as_str(),
+            ledger_id,
+            Some(&command.compensates_idempotency_key),
+            command.superseded_by_fencing_key.as_deref(),
+            credit_applied,
+            fence.version + 1,
+        )
+        .await?;
+        tx.commit()
+            .await
+            .map_err(|error| store_error("failed to commit fence compensation", error))?;
+        Ok(CompensateLedgerFenceOutcome {
+            accepted: true,
+            replayed: false,
+            credit_applied,
+            compensation_ledger_entry_id,
+        })
     }
 
     pub async fn dispatch_outbox_batch(
@@ -1556,12 +2373,23 @@ pub(crate) async fn apply_points_lot_movement(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_amount_minor;
+    use super::{
+        parse_amount_minor, shorten_compensation_business_no, shorten_compensation_business_type,
+    };
 
     #[test]
     fn postgres_amount_parser_requires_integer_smallest_units() {
         assert_eq!(parse_amount_minor("1990").expect("integer amount"), 1990);
         assert!(parse_amount_minor("19.90").is_err());
         assert!(parse_amount_minor("-1").is_err());
+    }
+
+    #[test]
+    fn compensation_identity_shortening_preserves_utf8_and_column_limits() {
+        let business_type = shorten_compensation_business_type(&"订单退款".repeat(20));
+        assert!(business_type.len() <= 64);
+        assert!(business_type.ends_with(":compensation"));
+        let business_no = shorten_compensation_business_no(&"交易".repeat(80));
+        assert!(business_no.len() <= 128);
     }
 }

@@ -24,6 +24,12 @@ const HTTP_ROUTES: &[HttpRoute] = &[
     ),
     HttpRoute::dual_token(
         HttpMethod::Post,
+        "/backend/v3/api/wallet/fulfillment_fences/compensate",
+        "account",
+        "fulfillmentFences.compensate",
+    ),
+    HttpRoute::dual_token(
+        HttpMethod::Post,
         "/backend/v3/api/wallet/adjustments/cash",
         "account",
         "wallet.adjustments.cash.create",

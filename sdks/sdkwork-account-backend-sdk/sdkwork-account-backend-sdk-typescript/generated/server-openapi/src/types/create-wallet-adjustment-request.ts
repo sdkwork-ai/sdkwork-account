@@ -16,4 +16,8 @@ export interface CreateWalletAdjustmentRequest {
   expiresAt?: string;
   /** Optional original ledger entry id when posting a compensating adjustment. */
   reversedLedgerId?: string;
+  /** Optional fulfillment generation; valid only for credit and paired with fenceResourceId. */
+  fencingKey?: string;
+  /** Stable resource identity scoped by tenant, organization, owner type and owner id. */
+  fenceResourceId?: string;
 }

@@ -69,3 +69,6 @@ export type { WalletPointsLotListData } from './wallet-points-lot-list-data';
 export type { WalletAccountListResult } from './wallet-account-list-result';
 export type { WalletLedgerEntryListResult } from './wallet-ledger-entry-list-result';
 export type { WalletPointsLotListResult } from './wallet-points-lot-list-result';
+export type { WalletHoldListItem } from './wallet-hold-list-item';
+export type { WalletHoldListData } from './wallet-hold-list-data';
+export type { WalletHoldListResult } from './wallet-hold-list-result';

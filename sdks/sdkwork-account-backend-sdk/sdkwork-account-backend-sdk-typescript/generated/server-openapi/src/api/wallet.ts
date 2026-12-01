@@ -1,7 +1,7 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AuthorizeWalletBillingRequest, CompensateLedgerFenceRequest, CompensateLedgerFenceResult, CreateAccountHoldRequest, CreateAccountTransferRequest, CreateWalletAdjustmentRequest, DispatchOutboxRequest, DispatchOutboxResult, ExpireExpiredHoldsRequest, ExpireExpiredHoldsResult, ExpirePointsLotsRequest, ExpirePointsLotsResult, PointsReconciliationRequest, PointsReconciliationResult, ReleaseAccountHoldRequest, SettleAccountHoldRequest, UpsertWalletBillingPolicyRequest, WalletAccountListData, WalletAdjustmentResult, WalletBillingAdmission, WalletBillingPolicy, WalletBillingPolicyListResponse, WalletHealthItem, WalletHoldMutationResult, WalletLedgerEntryListData, WalletPointsLotListData, WalletTransferMutationResult } from '../types';
+import type { AuthorizeWalletBillingRequest, CompensateLedgerFenceRequest, CompensateLedgerFenceResult, CreateAccountHoldRequest, CreateAccountTransferRequest, CreateWalletAdjustmentRequest, DispatchOutboxRequest, DispatchOutboxResult, ExpireExpiredHoldsRequest, ExpireExpiredHoldsResult, ExpirePointsLotsRequest, ExpirePointsLotsResult, PointsReconciliationRequest, PointsReconciliationResult, ReleaseAccountHoldRequest, SettleAccountHoldRequest, UpsertWalletBillingPolicyRequest, WalletAccountListData, WalletAdjustmentResult, WalletBillingAdmission, WalletBillingPolicy, WalletBillingPolicyListResponse, WalletHealthItem, WalletHoldListData, WalletHoldMutationResult, WalletLedgerEntryListData, WalletPointsLotListData, WalletTransferMutationResult } from '../types';
 
 
 export interface WalletLedgerEntriesListParams {
@@ -136,6 +136,16 @@ async create(body: CreateAccountTransferRequest, requestOptions?: ApiRequestOpti
   }
 }
 
+export interface WalletHoldsListParams {
+  organizationId?: string;
+  ownerUserId?: string;
+  accountId?: string;
+  assetType?: 'cash' | 'points' | 'token_bank';
+  status?: 'held' | 'settled' | 'released' | 'expired';
+  page?: number;
+  pageSize?: number;
+}
+
 export class WalletHoldsApi {
   private client: HttpClient;
 
@@ -146,6 +156,19 @@ export class WalletHoldsApi {
 
 async create(body: CreateAccountHoldRequest, requestOptions?: ApiRequestOptions): Promise<WalletHoldMutationResult> {
     return this.client.request<WalletHoldMutationResult>(backendApiPath(`/wallet/holds`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+
+async list(params?: WalletHoldsListParams, requestOptions?: ApiRequestOptions): Promise<WalletHoldListData> {
+    const query = buildQueryString([
+      { name: 'organization_id', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_user_id', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
+      { name: 'account_id', value: params?.accountId, style: 'form', explode: true, allowReserved: false },
+      { name: 'asset_type', value: params?.assetType, style: 'form', explode: true, allowReserved: false },
+      { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
+      { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
+      { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
+    ]);
+    return this.client.request<WalletHoldListData>(appendQueryString(backendApiPath(`/wallet/holds`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }
 
 async settle(holdId: string, body: SettleAccountHoldRequest, requestOptions?: ApiRequestOptions): Promise<WalletHoldMutationResult> {

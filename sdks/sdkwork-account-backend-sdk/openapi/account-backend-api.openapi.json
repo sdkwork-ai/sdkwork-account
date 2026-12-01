@@ -441,6 +441,122 @@
           }
         ],
         "parameters": []
+      },
+      "get": {
+        "tags": [
+          "wallet"
+        ],
+        "operationId": "holds.list",
+        "description": "Lists the reservations (holds) of one wallet owner, newest first, with the reserved, settled and released amounts and the reservation state. Used by the operations console to find a reservation that is still freezing a customer's balance.",
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "description": "Organization scope of the wallet; omitted means the tenant scope.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner_user_id",
+            "in": "query",
+            "required": false,
+            "description": "Wallet owner; omitted means the authenticated operator.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "description": "Restrict the listing to one wallet account.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset_type",
+            "in": "query",
+            "required": false,
+            "description": "Asset filter.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cash",
+                "points",
+                "token_bank"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Reservation state; `held` is the open state that still freezes balance.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "held",
+                "settled",
+                "released",
+                "expired"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page index.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "description": "Rows per page.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletHoldListResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ]
       }
     },
     "/backend/v3/api/wallet/holds/{holdId}/settle": {
@@ -4299,6 +4415,161 @@
         ],
         "description": "Wallet points lot list result schema exposed by the account service.",
         "x-operation-id": "points.lots.list"
+      },
+      "WalletHoldListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "uuid",
+          "tenantId",
+          "accountId",
+          "ownerUserId",
+          "assetType",
+          "amount",
+          "settledAmount",
+          "releasedAmount",
+          "status",
+          "businessType",
+          "businessNo",
+          "sourceType",
+          "sourceId",
+          "requestNo",
+          "idempotencyKey",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          },
+          "tenantId": {
+            "type": "string"
+          },
+          "organizationId": {
+            "type": "string"
+          },
+          "accountId": {
+            "type": "string"
+          },
+          "ownerUserId": {
+            "type": "string"
+          },
+          "assetType": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "settledAmount": {
+            "type": "string"
+          },
+          "releasedAmount": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "businessType": {
+            "type": "string"
+          },
+          "businessNo": {
+            "type": "string"
+          },
+          "sourceType": {
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "string"
+          },
+          "requestNo": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "settledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "releasedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-rust-type": "i64"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WalletHoldListData": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "pageInfo"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WalletHoldListItem"
+            }
+          },
+          "pageInfo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PageInfo"
+              }
+            ],
+            "description": "Page info field on the reservation list response."
+          }
+        }
+      },
+      "WalletHoldListResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SdkWorkApiResponse"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/WalletHoldListData"
+                  }
+                ],
+                "description": "Data field on this result."
+              }
+            }
+          }
+        ],
+        "description": "Wallet reservation list result schema exposed by the account service.",
+        "x-operation-id": "holds.list"
       }
     },
     "securitySchemes": {

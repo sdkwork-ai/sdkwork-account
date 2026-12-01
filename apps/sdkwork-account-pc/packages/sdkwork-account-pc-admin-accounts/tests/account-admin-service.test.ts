@@ -69,6 +69,9 @@ function fakeClient(
             pageInfo: { mode: "offset" as const, page: 1, pageSize: 50, totalItems: "0", hasMore: false },
           };
         },
+        async expire() {
+          return { expiredLots: "0", expiredPoints: "0" };
+        },
       },
       billingPolicies: {
         async authorize(body: unknown) {
@@ -96,6 +99,45 @@ function fakeClient(
           return null;
         },
       },
+      holds: {
+        async list() {
+          return {
+            items: [],
+            pageInfo: { mode: "offset" as const, page: 1, pageSize: 50, totalItems: "0", hasMore: false },
+          };
+        },
+        async settle() {
+          return { accepted: true, replayed: false, hold: null, account: null };
+        },
+        async release() {
+          return { accepted: true, replayed: false, hold: null, account: null };
+        },
+        async expire() {
+          return { expired: "0" };
+        },
+      },
+      adjustments: {
+        points: { async create() { return { accepted: true, replayed: false }; } },
+        cash: { async create() { return { accepted: true, replayed: false }; } },
+      },
+      outbox: {
+        async dispatch() {
+          return { dispatched: 0 };
+        },
+      },
+      health: {
+        async retrieve() {
+          return { status: "ok" };
+        },
+      },
+    },
+    tokenBank: {
+      credits: { async create() { return {}; } },
+      debits: { async create() { return {}; } },
+      grants: { async create() { return {}; } },
+      reversals: { async create() { return {}; } },
+      holds: { async create() { return {}; } },
+      transfers: { async create() { return {}; } },
     },
   };
 }

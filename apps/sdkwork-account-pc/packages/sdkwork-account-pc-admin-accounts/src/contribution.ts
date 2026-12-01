@@ -10,12 +10,13 @@
  * therefore does not mount these records; the platform admin host does.
  */
 
-import { sdkworkAccountPcAdminAccountsRoutes } from "./routes.ts";
+import { ACCOUNTS_ADMIN_PERMISSION_MATRIX } from "./permissions.ts";
+import { sdkworkAccountPcAdminAccountsRoutes, type SdkworkAccountsAdminScreen } from "./routes.ts";
 
-/** Permission a host checks before rendering an account-centre route. */
-export const ACCOUNTS_ADMIN_READ_PERMISSION = "wallet.accounts.read";
+/** Permission a host checks before rendering a read-only account-centre route. */
+export const ACCOUNTS_ADMIN_READ_PERMISSION = ACCOUNTS_ADMIN_PERMISSION_MATRIX.overview;
 /** Permission a host checks before rendering the policy editor. */
-export const ACCOUNTS_ADMIN_MANAGE_PERMISSION = "wallet.billing_policies.manage";
+export const ACCOUNTS_ADMIN_MANAGE_PERMISSION = ACCOUNTS_ADMIN_PERMISSION_MATRIX.policy;
 
 /** One route the admin host may mount for the account centre. */
 export interface SdkworkAccountsAdminRouteRecord {
@@ -24,7 +25,7 @@ export interface SdkworkAccountsAdminRouteRecord {
   /** Machine key into this package's message bundle (`routes.<screen>.title`). */
   titleKey: string;
   /** Screen key the host maps to a view element. */
-  screen: string;
+  screen: SdkworkAccountsAdminScreen;
   /** Permission the host must verify before rendering the route. */
   requiredPermission: string;
   /** Admin package that provides the view. */
@@ -36,18 +37,27 @@ export interface SdkworkAccountsAdminRouteRecord {
 /**
  * Records a host can mount directly.
  *
- * The policy editor is the only screen that edits state; it requires the manage
- * permission, while every other screen is read-only.
+ * Reads (`overview`, `directory`, `ledger`, `allowances`) share one read
+ * permission; every screen that changes money or funding rules carries its own
+ * finer permission, so an operator can be granted the lookup and denied the write.
  */
 export const ACCOUNTS_ADMIN_ROUTE_RECORDS: readonly SdkworkAccountsAdminRouteRecord[] =
   sdkworkAccountPcAdminAccountsRoutes.map((route) => ({
     path: route.path,
     titleKey: route.titleKey,
     screen: route.screen,
-    requiredPermission:
-      route.screen === "policy" ? ACCOUNTS_ADMIN_MANAGE_PERMISSION : ACCOUNTS_ADMIN_READ_PERMISSION,
+    requiredPermission: ACCOUNTS_ADMIN_PERMISSION_MATRIX[route.screen],
     adminPackage: "@sdkwork/account-pc-admin-accounts",
     backendSdkFamily: "sdkwork-account-backend-sdk",
   }));
+
+/** Path permission hints for a host that resolves routes from a prefix table. */
+export const ACCOUNTS_ADMIN_PERMISSION_HINTS: readonly {
+  pathPrefix: string;
+  requiredPermission: string;
+}[] = ACCOUNTS_ADMIN_ROUTE_RECORDS.map((record) => ({
+  pathPrefix: record.path,
+  requiredPermission: record.requiredPermission,
+}));
 
 export type SdkworkAccountsAdminRouteId = (typeof sdkworkAccountPcAdminAccountsRoutes)[number]["id"];

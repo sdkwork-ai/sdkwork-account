@@ -53,6 +53,12 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         "wallet.points.reconciliation",
     ),
     HttpRoute::dual_token(
+        HttpMethod::Get,
+        "/backend/v3/api/wallet/holds",
+        "account",
+        "wallet.holds.list",
+    ),
+    HttpRoute::dual_token(
         HttpMethod::Post,
         "/backend/v3/api/wallet/holds",
         "account",

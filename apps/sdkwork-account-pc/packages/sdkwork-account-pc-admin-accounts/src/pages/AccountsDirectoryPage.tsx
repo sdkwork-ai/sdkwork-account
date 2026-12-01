@@ -5,170 +5,297 @@ import type {
   SdkworkAccountAdminService,
   SdkworkAccountAdminWalletAccount,
 } from "../account-admin-service.ts";
-import { AdminEmpty, AdminFailure, AdminLoading, AdminSection, AdminTable } from "../components/AdminPageChrome.tsx";
+import {
+  ACCOUNT_ASSET_TYPES,
+  ACCOUNT_OWNER_TYPES,
+  formatExactDecimal,
+  formatExactInteger,
+  sortByOwnerThenAsset,
+  toAccountAdminFailure,
+  type AccountAdminFailure,
+  type AccountAssetType,
+  type AccountOwnerType,
+} from "../format.ts";
+import {
+  ADMIN_INPUT_CLASS_NAME,
+  ADMIN_SELECT_CLASS_NAME,
+  AdminBadge,
+  AdminButton,
+  AdminEmpty,
+  AdminFailure,
+  AdminField,
+  AdminLoading,
+  AdminSection,
+  AdminTable,
+  AdminTableCell,
+  AdminTableRow,
+} from "../components/AdminPageChrome.tsx";
 
 /** Copy the directory page renders. */
 export interface SdkworkAccountsDirectoryPageCopy {
   title: string;
   subtitle: string;
-  refresh: string;
+  search: string;
+  reset: string;
+  loading: string;
+  retry: string;
   empty: string;
+  emptyFiltered: string;
   failure: string;
+  summary: string;
   filters: {
     owner: string;
+    ownerHint: string;
     organization: string;
+    organizationHint: string;
     ownerType: string;
     assetType: string;
-    apply: string;
+    all: string;
   };
+  ownerTypes: Record<"USER" | "ORGANIZATION", string>;
   columns: {
     owner: string;
-    assetType: string;
+    asset: string;
     currency: string;
     available: string;
     frozen: string;
     pending: string;
     status: string;
   };
+  assetTypes: Record<"cash" | "points" | "token_bank", string>;
 }
 
 export interface SdkworkAccountsDirectoryPageProps {
   service: SdkworkAccountAdminService;
   scope: SdkworkAccountAdminScope;
   copy: SdkworkAccountsDirectoryPageCopy;
-  formatAmount?: (amount: string) => string;
+  locale: "zh-CN" | "en-US";
+  /** Focuses one owner: used by the overview and by deep-linked support tickets. */
+  initialOwnerUserId?: string;
+  onOpenLedger?: (ownerUserId: string) => void;
 }
 
-const ASSET_TYPES = ["", "cash", "points", "token_bank"] as const;
+interface DirectoryFilters {
+  ownerUserId: string;
+  organizationId: string;
+  ownerType: "" | AccountOwnerType;
+  assetType: "" | AccountAssetType;
+}
+
+function toFilters(scope: SdkworkAccountAdminScope, initialOwnerUserId?: string): DirectoryFilters {
+  return {
+    ownerUserId: initialOwnerUserId ?? scope.ownerUserId ?? "",
+    organizationId: scope.organizationId ?? "",
+    ownerType: scope.ownerType ?? "",
+    assetType: scope.assetType ?? "",
+  };
+}
 
 /**
- * Account directory.
+ * Reads one page of wallet accounts for the requested owner.
+ *
+ * There is no cross-owner account directory in the account contract: the backend
+ * answers `accounts.list` for the caller's owner (or the organization scope in the
+ * token). The page therefore states that requirement up front instead of showing
+ * the operator's own wallet under a heading that promises everyone's.
+ */
+async function loadAccounts(
+  service: SdkworkAccountAdminService,
+  filters: DirectoryFilters,
+): Promise<readonly SdkworkAccountAdminWalletAccount[]> {
+  const ownerUserId = filters.ownerUserId.trim();
+  if (ownerUserId === "" && filters.organizationId.trim() === "") {
+    return [];
+  }
+  return service.listAccounts({
+    ownerUserId: ownerUserId === "" ? undefined : ownerUserId,
+    organizationId: filters.organizationId.trim() === "" ? undefined : filters.organizationId.trim(),
+    ownerType: filters.ownerType === "" ? undefined : filters.ownerType,
+    assetType: filters.assetType === "" ? undefined : filters.assetType,
+  });
+}
+
+/** Formats a balance in the unit that matches its asset family. */
+function formatBalance(account: SdkworkAccountAdminWalletAccount, amount: string, locale: "zh-CN" | "en-US"): string {
+  return account.assetType === "cash" ? formatExactDecimal(amount, 2, locale) : formatExactInteger(amount, locale);
+}
+
+/**
+ * Wallet account lookup.
  *
  * The overview answers "how much is frozen"; this page answers "which wallet is
- * it": an operator narrows by owner, organization and asset before acting. Owner
- * and organization are plain text inputs because the backend accepts ids and the
- * service decides what a caller may see.
+ * it". An operator narrows by owner and organization, then follows one account
+ * into its ledger, which is the action a support ticket actually needs.
  */
 export function SdkworkAccountsDirectoryPage({
   service,
   scope,
   copy,
-  formatAmount = (amount) => amount,
+  locale,
+  initialOwnerUserId,
+  onOpenLedger,
 }: SdkworkAccountsDirectoryPageProps) {
-  const [ownerUserId, setOwnerUserId] = useState(scope.ownerUserId ?? "");
-  const [organizationId, setOrganizationId] = useState(scope.organizationId ?? "");
-  const [ownerType, setOwnerType] = useState<"" | "USER" | "ORGANIZATION">(scope.ownerType ?? "");
-  const [assetType, setAssetType] = useState<"" | "cash" | "points" | "token_bank">(
-    scope.assetType ?? "",
-  );
+  const [filters, setFilters] = useState<DirectoryFilters>(() => toFilters(scope, initialOwnerUserId));
   const [accounts, setAccounts] = useState<readonly SdkworkAccountAdminWalletAccount[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<AccountAdminFailure | null>(null);
   const [loading, setLoading] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
 
-  const load = useCallback(async () => {
+  const runSearch = useCallback(async (next: DirectoryFilters) => {
     setLoading(true);
-    setError(null);
+    setFailure(null);
+    setHasSearched(true);
     try {
-      setAccounts(
-        await service.listAccounts({
-          ownerUserId: ownerUserId.trim() === "" ? undefined : ownerUserId.trim(),
-          organizationId: organizationId.trim() === "" ? undefined : organizationId.trim(),
-          ownerType: ownerType === "" ? undefined : ownerType,
-          assetType: assetType === "" ? undefined : assetType,
-        }),
-      );
+      setAccounts(await loadAccounts(service, next));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setAccounts([]);
+      setFailure(toAccountAdminFailure(cause));
     } finally {
       setLoading(false);
     }
-  }, [service, ownerUserId, organizationId, ownerType, assetType]);
+  }, [service]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    setFilters(toFilters(scope, initialOwnerUserId));
+  }, [scope, initialOwnerUserId]);
+
+  // A deep link (an overview row, a support ticket) arrives with the owner already
+  // chosen; issuing the read on that first render keeps the page from asking the
+  // operator to press the same button twice.
+  useEffect(() => {
+    const initial = toFilters(scope, initialOwnerUserId);
+    if (initial.ownerUserId.trim() === "" && initial.organizationId.trim() === "") {
+      return;
+    }
+    void runSearch(initial);
+  }, [runSearch, scope, initialOwnerUserId]);
+
+  const orderedAccounts = sortByOwnerThenAsset(accounts);
 
   return (
     <AdminSection
       title={copy.title}
       subtitle={copy.subtitle}
-      actions={
-        <button type="button" onClick={() => void load()} disabled={loading}>
-          {copy.refresh}
-        </button>
-      }
+      actions={(
+        <AdminButton busy={loading} onClick={() => void runSearch(filters)} variant="primary">
+          {copy.search}
+        </AdminButton>
+      )}
     >
-      {error === null ? null : <AdminFailure label={copy.failure} message={error} />}
-
-      <div className="grid grid-cols-4 items-end gap-3">
-        <label className="flex flex-col gap-1">
-          <span className="text-xs opacity-70">{copy.filters.owner}</span>
-          <input value={ownerUserId} onChange={(event) => setOwnerUserId(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-xs opacity-70">{copy.filters.organization}</span>
-          <input value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-xs opacity-70">{copy.filters.ownerType}</span>
+      <form
+        className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2 xl:grid-cols-4 dark:border-white/10 dark:bg-[#17191f]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runSearch(filters);
+        }}
+      >
+        <AdminField hint={copy.filters.ownerHint} label={copy.filters.owner}>
+          <input
+            className={ADMIN_INPUT_CLASS_NAME}
+            inputMode="numeric"
+            onChange={(event) => setFilters({ ...filters, ownerUserId: event.target.value })}
+            placeholder="10001"
+            value={filters.ownerUserId}
+          />
+        </AdminField>
+        <AdminField hint={copy.filters.organizationHint} label={copy.filters.organization}>
+          <input
+            className={ADMIN_INPUT_CLASS_NAME}
+            inputMode="numeric"
+            onChange={(event) => setFilters({ ...filters, organizationId: event.target.value })}
+            placeholder="0"
+            value={filters.organizationId}
+          />
+        </AdminField>
+        <AdminField label={copy.filters.ownerType}>
           <select
-            value={ownerType}
-            onChange={(event) =>
-              setOwnerType(event.target.value === "" ? "" : (event.target.value as "USER" | "ORGANIZATION"))
-            }
+            className={ADMIN_SELECT_CLASS_NAME}
+            onChange={(event) => setFilters({ ...filters, ownerType: event.target.value as DirectoryFilters["ownerType"] })}
+            value={filters.ownerType}
           >
-            <option value="">—</option>
-            <option value="USER">USER</option>
-            <option value="ORGANIZATION">ORGANIZATION</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-xs opacity-70">{copy.filters.assetType}</span>
-          <select
-            value={assetType}
-            onChange={(event) =>
-              setAssetType(event.target.value === "" ? "" : (event.target.value as typeof assetType))
-            }
-          >
-            {ASSET_TYPES.map((value) => (
-              <option key={value || "any"} value={value}>
-                {value === "" ? "—" : value}
-              </option>
+            <option value="">{copy.filters.all}</option>
+            {ACCOUNT_OWNER_TYPES.map((ownerType) => (
+              <option key={ownerType} value={ownerType}>{copy.ownerTypes[ownerType]}</option>
             ))}
           </select>
-        </label>
-      </div>
+        </AdminField>
+        <AdminField label={copy.filters.assetType}>
+          <select
+            className={ADMIN_SELECT_CLASS_NAME}
+            onChange={(event) => setFilters({ ...filters, assetType: event.target.value as DirectoryFilters["assetType"] })}
+            value={filters.assetType}
+          >
+            <option value="">{copy.filters.all}</option>
+            {ACCOUNT_ASSET_TYPES.map((assetType) => (
+              <option key={assetType} value={assetType}>{copy.assetTypes[assetType]}</option>
+            ))}
+          </select>
+        </AdminField>
+      </form>
 
-      {loading ? <AdminLoading>{copy.refresh}</AdminLoading> : null}
-      {accounts.length === 0 && !loading ? (
-        <AdminEmpty>{copy.empty}</AdminEmpty>
-      ) : (
-        <AdminTable
-          columns={[
-            copy.columns.owner,
-            copy.columns.assetType,
-            copy.columns.currency,
-            copy.columns.available,
-            copy.columns.frozen,
-            copy.columns.pending,
-            copy.columns.status,
-          ]}
-        >
-          {accounts.map((account) => (
-            <tr key={account.id}>
-              <td>
-                {account.ownerUserId}
-                {account.organizationId === null ? "" : ` / ${account.organizationId}`}
-              </td>
-              <td>{account.assetType}</td>
-              <td>{account.currencyCode ?? "—"}</td>
-              <td>{formatAmount(account.availableAmount)}</td>
-              <td>{formatAmount(account.frozenAmount)}</td>
-              <td>{formatAmount(account.pendingAmount)}</td>
-              <td>{account.status}</td>
-            </tr>
-          ))}
-        </AdminTable>
+      {failure === null ? null : (
+        <AdminFailure
+          label={copy.failure}
+          message={failure.message}
+          onRetry={() => void runSearch(filters)}
+          retryLabel={copy.retry}
+          traceId={failure.traceId}
+        />
+      )}
+
+      {loading ? <AdminLoading>{copy.loading}</AdminLoading> : null}
+
+      {!loading && orderedAccounts.length === 0 ? (
+        <AdminEmpty>{hasSearched ? copy.emptyFiltered : copy.empty}</AdminEmpty>
+      ) : null}
+
+      {orderedAccounts.length === 0 ? null : (
+        <>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {copy.summary.replace("{count}", String(orderedAccounts.length))}
+          </p>
+          <AdminTable
+            caption={copy.title}
+            columns={[
+              { label: copy.columns.owner },
+              { label: copy.columns.asset },
+              { label: copy.columns.currency, secondary: true },
+              { label: copy.columns.available, align: "right" },
+              { label: copy.columns.frozen, align: "right" },
+              { label: copy.columns.pending, align: "right", secondary: true },
+              { label: copy.columns.status },
+            ]}
+          >
+            {orderedAccounts.map((account) => (
+              <AdminTableRow key={account.id}>
+                <AdminTableCell>
+                  {onOpenLedger === undefined ? (
+                    <span className="font-mono text-xs">{account.ownerUserId}</span>
+                  ) : (
+                    <button
+                      className="font-mono text-xs text-lobster-600 underline-offset-2 hover:underline dark:text-lobster-400"
+                      onClick={() => onOpenLedger(account.ownerUserId)}
+                      type="button"
+                    >
+                      {account.ownerUserId}
+                    </button>
+                  )}
+                  {account.organizationId === null ? null : (
+                    <span className="ml-1 text-xs text-slate-400">/ {account.organizationId}</span>
+                  )}
+                </AdminTableCell>
+                <AdminTableCell>{copy.assetTypes[account.assetType] ?? account.assetType}</AdminTableCell>
+                <AdminTableCell secondary>{account.currencyCode ?? "—"}</AdminTableCell>
+                <AdminTableCell align="right">{formatBalance(account, account.availableAmount, locale)}</AdminTableCell>
+                <AdminTableCell align="right">{formatBalance(account, account.frozenAmount, locale)}</AdminTableCell>
+                <AdminTableCell align="right" secondary>{formatBalance(account, account.pendingAmount, locale)}</AdminTableCell>
+                <AdminTableCell>
+                  <AdminBadge tone={account.status === "active" ? "positive" : "neutral"}>{account.status}</AdminBadge>
+                </AdminTableCell>
+              </AdminTableRow>
+            ))}
+          </AdminTable>
+        </>
       )}
     </AdminSection>
   );

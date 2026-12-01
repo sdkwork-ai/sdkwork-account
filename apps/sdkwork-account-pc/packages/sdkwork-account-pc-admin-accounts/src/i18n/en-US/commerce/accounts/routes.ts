@@ -12,10 +12,19 @@ export const accountsAdminRoutes = {
   "allowances": {
     "title": "Allowance lots"
   },
+  "reservations": {
+    "title": "Frozen reservations"
+  },
+  "adjustments": {
+    "title": "Manual adjustment"
+  },
   "policy": {
     "title": "Billing policy"
   },
   "simulate": {
     "title": "Admission simulation"
+  },
+  "operations": {
+    "title": "Reconciliation & operations"
   }
 } as const;

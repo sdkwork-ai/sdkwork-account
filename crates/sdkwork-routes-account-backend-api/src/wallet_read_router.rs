@@ -1,9 +1,10 @@
 //! Backend read surface of the account centre.
 //!
-//! Balance, ledger and allowance lots are account data, so the operator views are
-//! served by the account domain under the `wallet` surface. Every query is scoped
-//! by the authenticated tenant; the caller picks the wallet owner (personal user or
-//! team organization) and this router never widens that scope.
+//! Balance, ledger, allowance lots and reservations are account data, so the
+//! operator views are served by the account domain under the `wallet` surface.
+//! Every query is scoped by the authenticated tenant; the caller picks the wallet
+//! owner (personal user or team organization) and this router never widens that
+//! scope.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -18,8 +19,8 @@ use sqlx::PgPool;
 
 use sdkwork_account_repository_sqlx::PostgresCommerceAccountStore;
 use sdkwork_account_service::{
-    PointsLotItem, PointsLotListQuery, StoreListPage, WalletAccountItem, WalletAccountListQuery,
-    WalletTransactionItem, WalletTransactionListQuery,
+    AccountHoldItem, AccountHoldListQuery, PointsLotItem, PointsLotListQuery, StoreListPage,
+    WalletAccountItem, WalletAccountListQuery, WalletTransactionItem, WalletTransactionListQuery,
 };
 use sdkwork_contract_service::{CommerceAccountAssetType, CommerceServiceError};
 use sdkwork_iam_context_service::IamAppContext;
@@ -47,6 +48,16 @@ pub trait CommerceWalletReadStore: Send + Sync {
         &'a self,
         query: PointsLotListQuery,
     ) -> CommerceWalletReadFuture<'a, StoreListPage<PointsLotItem>>;
+
+    /// Lists the reservations of one owner.
+    ///
+    /// Without this an operator could only act on a reservation whose id they
+    /// already had, which made "which reservation is holding this customer's money
+    /// right now" unanswerable from the console.
+    fn list_account_holds<'a>(
+        &'a self,
+        query: AccountHoldListQuery,
+    ) -> CommerceWalletReadFuture<'a, StoreListPage<AccountHoldItem>>;
 }
 
 impl CommerceWalletReadStore for PostgresCommerceAccountStore {
@@ -73,6 +84,13 @@ impl CommerceWalletReadStore for PostgresCommerceAccountStore {
         query: PointsLotListQuery,
     ) -> CommerceWalletReadFuture<'a, StoreListPage<PointsLotItem>> {
         Box::pin(async move { PostgresCommerceAccountStore::list_points_lots(self, query).await })
+    }
+
+    fn list_account_holds<'a>(
+        &'a self,
+        query: AccountHoldListQuery,
+    ) -> CommerceWalletReadFuture<'a, StoreListPage<AccountHoldItem>> {
+        Box::pin(async move { PostgresCommerceAccountStore::list_account_holds(self, query).await })
     }
 }
 
@@ -123,6 +141,37 @@ struct WalletPointsLotsQueryRequest {
     organization_id: Option<String>,
     #[serde(default)]
     owner_user_id: Option<String>,
+    #[serde(default)]
+    page: Option<i64>,
+    #[serde(default, rename = "page_size")]
+    page_size: Option<i64>,
+}
+
+/// Query for the reservation listing.
+///
+/// `API_SPEC.md` §14.1/§16.6 requires `lower_snake_case` query parameter names, so
+/// this new operation publishes `owner_user_id`, `account_id`, `asset_type`,
+/// `organization_id` and `page_size`. The camelCase the older wallet read
+/// operations use for their *filters* is still bound as an alias: a browser or an
+/// operator script that copies a filter from `/wallet/ledger_entries` would
+/// otherwise be silently ignored, and a silently ignored owner filter would list
+/// the caller's own reservations under a teammate's name.
+///
+/// `pageSize` is deliberately **not** accepted even as an alias — §16.6 forbids it
+/// as a query name outright, and `check-pagination.mjs` enforces that.
+#[derive(Debug, Default, Deserialize)]
+struct WalletHoldsQueryRequest {
+    #[serde(default, alias = "organizationId")]
+    organization_id: Option<String>,
+    #[serde(default, alias = "ownerUserId")]
+    owner_user_id: Option<String>,
+    #[serde(default, alias = "accountId")]
+    account_id: Option<String>,
+    #[serde(default, alias = "assetType")]
+    asset_type: Option<String>,
+    /// `held` (open), `settled`, `released` or `expired`.
+    #[serde(default)]
+    status: Option<String>,
     #[serde(default)]
     page: Option<i64>,
     #[serde(default, rename = "page_size")]
@@ -214,6 +263,39 @@ struct WalletPointsLotResponse {
 #[serde(rename_all = "camelCase")]
 struct WalletPointsLotsResponse {
     items: Vec<WalletPointsLotResponse>,
+    page_info: WalletPageInfoResponse,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WalletHoldResponse {
+    id: String,
+    uuid: String,
+    tenant_id: String,
+    organization_id: Option<String>,
+    account_id: String,
+    owner_user_id: String,
+    asset_type: String,
+    amount: String,
+    settled_amount: String,
+    released_amount: String,
+    status: String,
+    business_type: String,
+    business_no: String,
+    request_no: String,
+    expires_at: Option<String>,
+    settled_at: Option<String>,
+    released_at: Option<String>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    version: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WalletHoldsResponse {
+    items: Vec<WalletHoldResponse>,
     page_info: WalletPageInfoResponse,
 }
 
@@ -386,8 +468,91 @@ async fn list_wallet_points_lots(
     }
 }
 
-fn map_account(item: WalletAccountItem) -> WalletAccountResponse {
-    WalletAccountResponse {
+/// Lists one owner's reservations.
+///
+/// The operator surface needs this to answer "which reservation is holding this
+/// customer's money right now": settle and release both take a hold id, and before
+/// this route the only way to obtain one was to have kept it from the original
+/// request. The owner resolution mirrors the ledger and lot reads — an explicit
+/// owner id, otherwise the authenticated operator — and the tenant always comes
+/// from the token.
+async fn list_wallet_holds(
+    State(state): State<BackendWalletReadState>,
+    context: Option<Extension<IamAppContext>>,
+    web: Option<Extension<WebRequestContext>>,
+    Query(query): Query<WalletHoldsQueryRequest>,
+) -> Response {
+    let web = web_context(web);
+    let Some(Extension(context)) = context else {
+        return unauthorized(web.as_ref(), "authenticated runtime context is required");
+    };
+    let subject = match backend_runtime_subject_from_extension(Some(Extension(context.clone()))) {
+        Ok(subject) => subject,
+        Err(detail) => return unauthorized(web.as_ref(), detail),
+    };
+    let asset_type = match parse_asset_type(query.asset_type.as_deref()) {
+        Ok(value) => value,
+        Err(detail) => return validation(web.as_ref(), detail),
+    };
+    let status = match query.status.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        None => None,
+        Some(value) => match normalize_hold_status_filter(value) {
+            Some(normalized) => Some(normalized),
+            None => {
+                return validation(
+                    web.as_ref(),
+                    format!("unknown status {value:?}: expected held, settled, released or expired"),
+                )
+            }
+        },
+    };
+    let (page, page_size) = paging(query.page, query.page_size);
+    let owner_user_id = match query.owner_user_id.as_deref() {
+        Some(value) if !value.trim().is_empty() => value.trim().to_owned(),
+        _ => context.user_id.trim().to_owned(),
+    };
+    let listed = state
+        .store
+        .list_account_holds(AccountHoldListQuery {
+            account_id: query.account_id,
+            asset_type,
+            organization_id: query.organization_id,
+            owner_user_id,
+            page: Some(page),
+            page_size: Some(page_size),
+            status,
+            tenant_id: subject.tenant_id.clone(),
+        })
+        .await;
+    match listed {
+        Ok(result) => success_item(
+            web.as_ref(),
+            WalletHoldsResponse {
+                items: result.items.into_iter().map(map_hold).collect(),
+                page_info: page_info(page, page_size, result.total_items, result.has_more),
+            },
+        ),
+        Err(error) => map_service_error(web.as_ref(), error),
+    }
+}
+
+/// Accepts the vocabulary the operator reads and returns the store's storage value.
+///
+/// The repository maps status names to `acct_hold` status codes and silently falls
+/// back to "held" for anything it does not recognise. That fallback is correct for
+/// internal callers but wrong at an HTTP boundary: a typo would quietly list open
+/// reservations instead of failing. The route therefore rejects an unknown status.
+fn normalize_hold_status_filter(value: &str) -> Option<String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "held" | "open" => Some("held".to_owned()),
+        "settled" => Some("settled".to_owned()),
+        "released" => Some("released".to_owned()),
+        "expired" => Some("expired".to_owned()),
+        _ => None,
+    }
+}
+
+fn map_account(item: WalletAccountItem) -> WalletAccountResponse {    WalletAccountResponse {
         id: item.id,
         uuid: item.uuid,
         tenant_id: item.tenant_id,
@@ -424,8 +589,32 @@ fn map_transaction(item: WalletTransactionItem) -> WalletTransactionResponse {
     }
 }
 
-fn map_points_lot(item: PointsLotItem) -> WalletPointsLotResponse {
-    WalletPointsLotResponse {
+fn map_hold(item: AccountHoldItem) -> WalletHoldResponse {
+    WalletHoldResponse {
+        id: item.id,
+        uuid: item.uuid,
+        tenant_id: item.tenant_id,
+        organization_id: item.organization_id,
+        account_id: item.account_id,
+        owner_user_id: item.owner_user_id,
+        asset_type: item.asset_type,
+        amount: item.amount.as_str().to_owned(),
+        settled_amount: item.settled_amount.as_str().to_owned(),
+        released_amount: item.released_amount.as_str().to_owned(),
+        status: item.status,
+        business_type: item.business_type,
+        business_no: item.business_no,
+        request_no: item.request_no,
+        expires_at: item.expires_at,
+        settled_at: item.settled_at,
+        released_at: item.released_at,
+        version: item.version,
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+    }
+}
+
+fn map_points_lot(item: PointsLotItem) -> WalletPointsLotResponse {    WalletPointsLotResponse {
         id: item.id,
         uuid: item.uuid,
         account_id: item.account_id,
@@ -455,5 +644,6 @@ pub fn build_backend_wallet_read_router(store: Arc<dyn CommerceWalletReadStore>)
             "/backend/v3/api/wallet/points_lots",
             get(list_wallet_points_lots),
         )
+        .route("/backend/v3/api/wallet/holds", get(list_wallet_holds))
         .with_state(BackendWalletReadState { store })
 }

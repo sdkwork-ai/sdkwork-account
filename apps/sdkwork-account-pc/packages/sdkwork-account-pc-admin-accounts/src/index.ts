@@ -1,4 +1,5 @@
 export * from "./account-admin-service.ts";
+export * from "./format.ts";
 export * from "./permissions.ts";
 export * from "./routes.ts";
 export * from "./pages/AccountsOverviewPage.tsx";
@@ -6,6 +7,9 @@ export * from "./pages/AdmissionSimulatePage.tsx";
 export * from "./pages/AccountsDirectoryPage.tsx";
 export * from "./pages/AllowancesPage.tsx";
 export * from "./pages/LedgerPage.tsx";
+export * from "./pages/ReservationsPage.tsx";
+export * from "./pages/AdjustmentsPage.tsx";
+export * from "./pages/OperationsPage.tsx";
 export * from "./pages/PolicyPage.tsx";
 export * from "./components/AdminPageChrome.tsx";
 export * from "./i18n/index.ts";

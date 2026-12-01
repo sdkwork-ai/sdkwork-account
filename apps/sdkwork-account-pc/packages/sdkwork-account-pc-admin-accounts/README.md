@@ -4,24 +4,44 @@ Account centre administration for the SDKWork account service.
 
 - Surface: `backend-admin` (`/backend/v3/api`, generated backend SDK)
 - Domain: `commerce` / capability `accounts`
-- Routes: `/admin/accounts`, `/admin/accounts/overview`, `/ledger`, `/allowances`,
-  `/policy`, `/simulate`
+- Routes: `/admin/accounts/overview`, `/directory`, `/ledger`, `/allowances`,
+  `/reservations`, `/adjustments`, `/policy`, `/simulate`, `/operations`
 
 ## What it owns
 
-- the operator views over wallet accounts, ledger entries and allowance lots;
-- the billing-policy editor (charge mode, settlement mode, admission parameters,
-  credit line, allowance policy, overage policy);
-- the admission simulator, which answers "would this charge be admitted, and how
-  much would it freeze" **without creating a hold** — the diagnostic that turns a
-  "balance is sufficient but the request failed" report into one sentence.
+The operator surface over the account ledger of record, laid out as the workflow
+an operator actually follows rather than as the API happens to be shaped:
+
+| Screen | Question it answers | Backend operations |
+| --- | --- | --- |
+| Overview | How much of this wallet is frozen right now? | `wallet/walletAccounts.list`, `wallet/pointsLots.list` |
+| Directory | Which wallet is the one on this ticket? | `wallet/walletAccounts.list` |
+| Ledger | What actually moved, and what was the balance after? | `wallet/walletLedgerEntries.list` |
+| Allowance lots | Which credits expire, and when? | `wallet/pointsLots.list` |
+| Frozen reservations | Why is a funded wallet still refused? | `wallet/holds.list`, `wallet/holds.settle`, `wallet/holds.release`, `wallet/holds.expire` |
+| Manual adjustment | How is a disputed charge corrected? | `wallet/adjustments/{points,cash}` |
+| Billing policy | Where does the money come from, how much is reserved? | `wallet/billingPolicies.{list,create,activate,deactivate}`, `wallet/billingPolicy.resolve` |
+| Admission simulation | Would this charge be admitted, and what would it freeze? | `wallet/billingPolicies.authorize` |
+| Reconciliation & operations | Is the service up, and is the backlog draining? | `wallet/health.retrieve`, `wallet/pointsLots.expire`, `wallet/outbox.dispatch` |
 
 ## What it must not own
 
 - wallet arithmetic or admission rules (the account service decides; this package
   only calls it and renders the answer);
 - unit prices, price books or catalogue defaults (pricing owner);
-- recharge catalogue or exchange rates (recharge owner in the same service).
+- recharge catalogue or exchange rates (recharge owner in the same service);
+- cross-owner account discovery: the account contract has no backend account
+  directory, so the lookup screens require a subject or organization id and say so.
+
+## Money rules
+
+- Every amount is an exact integer on the wire (`int64` as a string). Nothing in
+  this package converts an amount, an id or a sequence through `number`; grouping
+  and summing go through `BigInt` in `format.ts`.
+- The only `Number(...)` conversion is the admission simulator's estimate, whose
+  wire contract is a bounded `int64` number well below `Number.MAX_SAFE_INTEGER`.
+- Commands that change money carry a per-action idempotency key and request number;
+  retrying after a timeout replays instead of charging twice.
 
 ## Wiring
 
@@ -29,42 +49,9 @@ The service takes an injected generated backend client
 (`createSdkworkAccountAdminService(client)`); views receive the service through
 props. No raw `fetch`, no manual auth headers, no edits to generated SDK output.
 
-## Shipped views
+## Accessibility and appearance
 
-All six declared routes have a view:
-
-- `AccountsOverviewPage` — available / frozen / frozen-share summary plus the
-  account table; the frozen share is the figure the production incident needed and
-  nobody could see.
-- `AccountsDirectoryPage` — owner / organization / asset filters over the same
-  rows, so an operator can find *which* wallet is frozen.
-- `LedgerPage` — paged ledger entries with balance-after per row.
-- `AllowancesPage` — paged allowance lots with remaining amount and expiry
-  (read-only until lots become a funding source).
-- `PolicyPage` — billing-policy editor: charge mode, settlement mode, admission
-  parameters, overage policy, plus activate/retire of stored revisions.
-- `AdmissionSimulatePage` — the standalone simulator: estimate in, decision and
-  freeze amount out, with the reject reason when it refuses. Nothing is charged.
-
-## Localization
-
-Operator copy lives in the package: src/i18n/<locale>/commerce/accounts/<fragment>.ts for zh-CN and n-US, aggregated by ccountsAdminMessages(locale). Each slice is structurally the copy object its view expects, so a host passes ccountsAdminMessages(locale).overview straight into AccountsOverviewPage. Switching language is a host decision; the package never hardcodes an operator-facing string.
-
-## Verification
-
-- `tests/account-admin-service.test.ts` runs on the Node test runner with type
-  stripping: `node --test tests/account-admin-service.test.ts` (10 cases covering
-  the frozen-share math, empty-wallet null share, scope forwarding, paging
-  parameter naming, numeric estimates, every admission decision state, policy
-  listing, the full upsert payload, activation/retirement and the null resolution).
-- Every source file parses with a TSX loader.
-
-## Known limitations
-
-- `typecheck` requires the workspace install. The account workspace dependency
-  graph declares `@sdkwork/app-topology` in the root `package.json` while the
-  package is absent from the specs workspace registry, so `pnpm install` fails
-  until that declaration or the registry entry is reconciled.
-- Allowance lots are rendered read-only: the funding path for `plan_allowance`
-  and `free_trial` is fail-closed in the account service until lots are wired as a
-  funding source.
+Views use host design-system classes only (light and dark, no package-local
+tokens). Status is always spelled out in text next to its colour, every table has a
+caption, every form control has a label, and every error state is announced through
+`role="alert"` with the backend `traceId` attached for support.

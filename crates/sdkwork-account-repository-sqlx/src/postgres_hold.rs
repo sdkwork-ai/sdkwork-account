@@ -2032,7 +2032,18 @@ async fn try_replay_hold_mutation(
         crate::store::IdempotencyRecordAction::Replay => {}
     }
 
-    let snapshot: serde_json::Value = serde_json::from_str(&string_cell(&row, "response_snapshot"))
+    // `response_snapshot` is NULL until the completing transaction writes it.
+    // A concurrent caller can observe the row as `COMPLETED` from a snapshot
+    // taken before that write commits, so an absent snapshot means the request
+    // is still in flight from this caller's point of view — not that the stored
+    // replay value is corrupt. Report the same retryable `locked` signal the
+    // `LOCKED` status produces instead of failing the request outright.
+    let Some(snapshot_json) = optional_string_cell(&row, "response_snapshot") else {
+        return Err(CommerceServiceError::locked(
+            "idempotency request in progress; retry with the same idempotency key",
+        ));
+    };
+    let snapshot: serde_json::Value = serde_json::from_str(&snapshot_json)
         .map_err(|error| store_error("failed to parse hold idempotency snapshot", error))?;
     let hold_uuid = snapshot
         .get("holdUuid")

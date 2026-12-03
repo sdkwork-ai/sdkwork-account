@@ -10,7 +10,8 @@ use sdkwork_iam_web_adapter::{
     build_web_framework_builder, iam_web_request_context_resolver_from_env,
 };
 use sdkwork_web_bootstrap::{infra_public_path_prefixes, ApiModuleRegistry};
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer};
+use tracing::Level;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -35,7 +36,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(std::io::Error::other)?
         .into_hosted(framework)
         .router
-        .layer(TraceLayer::new_for_http())
+        // Liveness/readiness probes and metrics scrapes run on short fixed
+        // intervals. Tracing them floods the request log with events that carry
+        // no diagnostic value, so probe and scrape paths are skipped and only
+        // real API traffic produces a request span/event.
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|_request: &axum::http::Request<_>| {
+                    tracing::span!(Level::INFO, "request")
+                })
+                .on_request(DefaultOnRequest::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO))
+                .on_failure(tower_http::trace::DefaultOnFailure::new().level(Level::ERROR)),
+        )
         .layer(sdkwork_web_bootstrap::application_cors_layer_from_env(
             &["SDKWORK_ACCOUNT_ENVIRONMENT", "ACCOUNT_ENVIRONMENT"],
             &["SDKWORK_CORS_ALLOWED_ORIGINS"],

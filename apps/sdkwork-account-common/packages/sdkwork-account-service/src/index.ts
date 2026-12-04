@@ -342,7 +342,7 @@ function buildServiceTree<TService>(
     if (marker === true) {
       const missingPath = [...missingPathPrefix, ...nextServicePath].join(".");
       service[key] = (...args: Parameters<AccountSdkMethod>) =>
-        callAccount(readMethod(client, nextServicePath), missingPath, ...args);
+        callAccount(readMethod(client, resolveAccountMethodPath(nextServicePath)), missingPath, ...args);
     } else {
       service[key] = buildServiceTree<Record<string, unknown>>(
         marker,
@@ -368,6 +368,28 @@ function readMethod(root: unknown, path: readonly string[]): AccountSdkMethod | 
     }
   }
   return typeof node === "function" ? (node as AccountSdkMethod) : undefined;
+}
+
+/**
+ * Where a template leaf actually lives on the generated client.
+ *
+ * A few wire resources have a flat name (`wallet/points_lots` is `pointsLots`,
+ * `wallet/billing_policy` is `billingPolicy`) that the TypeScript generator folds
+ * into the neighbouring collection (`wallet.points.lots`,
+ * `wallet.billingPolicies.resolve`). The template keeps the flat name so callers
+ * can address it, and this maps that name onto the nested path the generated
+ * client built. Unknown paths pass through untouched.
+ */
+const ACCOUNT_METHOD_PATH_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "pointsLots.list": ["points", "lots", "list"],
+  "pointsLots.expire": ["points", "lots", "expire"],
+  "billingPolicy.resolve": ["billingPolicies", "resolve"],
+};
+
+function resolveAccountMethodPath(path: readonly string[]): readonly string[] {
+  // A leaf is always two or more segments (`pointsLots` + `list`), so the joined
+  // key is what the alias table is indexed by.
+  return ACCOUNT_METHOD_PATH_ALIASES[path.join(".")] ?? path;
 }
 
 async function callAccount(

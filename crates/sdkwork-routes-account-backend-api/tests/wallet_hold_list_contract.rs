@@ -129,8 +129,7 @@ fn the_reservation_list_answers_a_paged_envelope_with_int64_strings() {
         );
     }
     assert_eq!(
-        "string",
-        item["properties"]["version"]["type"],
+        "string", item["properties"]["version"]["type"],
         "an int64 version must travel as a string"
     );
     assert_eq!(
@@ -156,8 +155,7 @@ fn the_runtime_route_manifest_serves_the_reservation_list() {
         .find(|route| route.path == HOLDS_PATH && route.method == HttpMethod::Get)
         .expect("the reservation listing is registered on the gateway");
     assert_eq!(
-        "wallet.holds.list",
-        entry.operation_id,
+        "wallet.holds.list", entry.operation_id,
         "the manifest id must match the authored operation family"
     );
     assert!(

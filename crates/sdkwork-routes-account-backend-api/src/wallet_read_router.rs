@@ -494,14 +494,21 @@ async fn list_wallet_holds(
         Ok(value) => value,
         Err(detail) => return validation(web.as_ref(), detail),
     };
-    let status = match query.status.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    let status = match query
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         None => None,
         Some(value) => match normalize_hold_status_filter(value) {
             Some(normalized) => Some(normalized),
             None => {
                 return validation(
                     web.as_ref(),
-                    format!("unknown status {value:?}: expected held, settled, released or expired"),
+                    format!(
+                        "unknown status {value:?}: expected held, settled, released or expired"
+                    ),
                 )
             }
         },
@@ -552,7 +559,8 @@ fn normalize_hold_status_filter(value: &str) -> Option<String> {
     }
 }
 
-fn map_account(item: WalletAccountItem) -> WalletAccountResponse {    WalletAccountResponse {
+fn map_account(item: WalletAccountItem) -> WalletAccountResponse {
+    WalletAccountResponse {
         id: item.id,
         uuid: item.uuid,
         tenant_id: item.tenant_id,
@@ -614,7 +622,8 @@ fn map_hold(item: AccountHoldItem) -> WalletHoldResponse {
     }
 }
 
-fn map_points_lot(item: PointsLotItem) -> WalletPointsLotResponse {    WalletPointsLotResponse {
+fn map_points_lot(item: PointsLotItem) -> WalletPointsLotResponse {
+    WalletPointsLotResponse {
         id: item.id,
         uuid: item.uuid,
         account_id: item.account_id,

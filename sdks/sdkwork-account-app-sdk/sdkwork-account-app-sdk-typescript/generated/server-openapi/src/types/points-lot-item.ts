@@ -2,8 +2,8 @@ export interface PointsLotItem {
   id: string;
   uuid: string;
   accountId: string;
-  grantedAmount: string;
-  remainingAmount: string;
+  grantedPoints: string;
+  remainingPoints: string;
   sourceType: string;
   sourceId: string;
   expiresAt?: string;

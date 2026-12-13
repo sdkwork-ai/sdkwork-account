@@ -1178,7 +1178,7 @@
         "description": "Lists stored account billing policies for the operator surface.",
         "parameters": [
           {
-            "name": "organizationId",
+            "name": "organization_id",
             "in": "query",
             "required": false,
             "description": "Organization scope to list; omitted means the tenant scope.",
@@ -1187,7 +1187,7 @@
             }
           },
           {
-            "name": "scopeType",
+            "name": "scope_type",
             "in": "query",
             "required": false,
             "description": "Resolution scope filter.",
@@ -1404,11 +1404,11 @@
         "tags": [
           "wallet"
         ],
-        "operationId": "billingPolicy.resolve",
+        "operationId": "billingPolicy.retrieve",
         "description": "Resolves the policy governing a subject. A null item means no stored row applies and the documented platform defaults govern it.",
         "parameters": [
           {
-            "name": "organizationId",
+            "name": "organization_id",
             "in": "query",
             "required": false,
             "description": "Organization scope of the call.",
@@ -1417,7 +1417,7 @@
             }
           },
           {
-            "name": "ownerUserId",
+            "name": "owner_user_id",
             "in": "query",
             "required": true,
             "description": "Subject whose funding policy is resolved.",
@@ -1426,7 +1426,7 @@
             }
           },
           {
-            "name": "apiKeyId",
+            "name": "api_key_id",
             "in": "query",
             "required": false,
             "description": "API key issuing the call, when the caller is a key.",
@@ -1521,7 +1521,7 @@
         "description": "Lists the wallet accounts of one owner with available, frozen and pending amounts.",
         "parameters": [
           {
-            "name": "organizationId",
+            "name": "organization_id",
             "in": "query",
             "required": false,
             "description": "Organization scope of the wallet; omitted means the tenant scope.",
@@ -1530,7 +1530,7 @@
             }
           },
           {
-            "name": "ownerUserId",
+            "name": "owner_user_id",
             "in": "query",
             "required": false,
             "description": "Wallet owner; omitted means the authenticated operator.",
@@ -1539,7 +1539,7 @@
             }
           },
           {
-            "name": "ownerType",
+            "name": "owner_type",
             "in": "query",
             "required": false,
             "description": "Wallet owner kind.",
@@ -1552,7 +1552,7 @@
             }
           },
           {
-            "name": "assetType",
+            "name": "asset_type",
             "in": "query",
             "required": false,
             "description": "Asset filter.",
@@ -1605,7 +1605,7 @@
         "description": "Lists ledger entries of one wallet owner, most recent first.",
         "parameters": [
           {
-            "name": "organizationId",
+            "name": "organization_id",
             "in": "query",
             "required": false,
             "description": "Organization scope of the wallet; omitted means the tenant scope.",
@@ -1614,7 +1614,7 @@
             }
           },
           {
-            "name": "ownerUserId",
+            "name": "owner_user_id",
             "in": "query",
             "required": false,
             "description": "Wallet owner; omitted means the authenticated operator.",
@@ -1623,7 +1623,7 @@
             }
           },
           {
-            "name": "ownerType",
+            "name": "owner_type",
             "in": "query",
             "required": false,
             "description": "Wallet owner kind.",
@@ -1636,7 +1636,7 @@
             }
           },
           {
-            "name": "assetType",
+            "name": "asset_type",
             "in": "query",
             "required": false,
             "description": "Asset filter.",
@@ -1650,7 +1650,7 @@
             }
           },
           {
-            "name": "accountId",
+            "name": "account_id",
             "in": "query",
             "required": false,
             "description": "Restrict to one account.",
@@ -1730,7 +1730,7 @@
         "description": "Lists the allowance points lots of one wallet owner, including remaining amount and expiry.",
         "parameters": [
           {
-            "name": "organizationId",
+            "name": "organization_id",
             "in": "query",
             "required": false,
             "description": "Organization scope of the wallet; omitted means the tenant scope.",
@@ -1739,7 +1739,7 @@
             }
           },
           {
-            "name": "ownerUserId",
+            "name": "owner_user_id",
             "in": "query",
             "required": false,
             "description": "Wallet owner; omitted means the authenticated operator.",
@@ -1748,7 +1748,7 @@
             }
           },
           {
-            "name": "ownerType",
+            "name": "owner_type",
             "in": "query",
             "required": false,
             "description": "Wallet owner kind.",
@@ -3793,17 +3793,23 @@
             "example": "1.0000"
           },
           "outputTokenCeiling": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true
           },
           "holdTtlSeconds": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true
           },
           "minHoldPoints": {
-            "type": "integer",
+            "type": "string",
             "format": "int64",
-            "default": 0
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "default": "0"
           },
           "maxHoldShare": {
             "type": "string",
@@ -3818,14 +3824,18 @@
             ]
           },
           "overdraftEnvelopePoints": {
-            "type": "integer",
+            "type": "string",
             "format": "int64",
-            "default": 0
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "default": "0"
           },
           "creditLimitPoints": {
-            "type": "integer",
+            "type": "string",
             "format": "int64",
-            "default": 0
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "default": "0"
           },
           "overagePolicy": {
             "type": "string",
@@ -3873,7 +3883,7 @@
           }
         ],
         "description": "Billing policy result schema exposed by the account service.",
-        "x-operation-id": "billingPolicy.resolve"
+        "x-operation-id": "billingPolicy.retrieve"
       },
       "WalletBillingPolicyMutationResult": {
         "allOf": [
@@ -4012,8 +4022,10 @@
             ]
           },
           "estimatedPoints": {
-            "type": "integer",
+            "type": "string",
             "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
             "description": "Estimated charge for the hypothetical request, in token-bank points."
           },
           "walletOwnerType": {
@@ -4220,8 +4232,8 @@
           "id",
           "uuid",
           "accountId",
-          "grantedAmount",
-          "remainingAmount",
+          "grantedPoints",
+          "remainingPoints",
           "sourceType",
           "sourceId",
           "status",
@@ -4238,14 +4250,14 @@
           "accountId": {
             "type": "string"
           },
-          "grantedAmount": {
+          "grantedPoints": {
             "description": "Points granted by this lot.",
             "format": "int64",
             "pattern": "^[0-9]+$",
             "type": "string",
             "x-sdkwork-int64-string": true
           },
-          "remainingAmount": {
+          "remainingPoints": {
             "description": "Points still spendable in this lot.",
             "format": "int64",
             "pattern": "^[0-9]+$",

@@ -115,21 +115,20 @@ struct BackendBillingPolicyState {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ResolveBillingPolicyQueryRequest {
-    #[serde(default)]
+    #[serde(default, alias = "organizationId")]
     organization_id: Option<String>,
+    #[serde(alias = "ownerUserId")]
     owner_user_id: String,
-    #[serde(default)]
+    #[serde(default, alias = "apiKeyId")]
     api_key_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ListBillingPoliciesQueryRequest {
-    #[serde(default)]
+    #[serde(default, alias = "organizationId")]
     organization_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "scopeType")]
     scope_type: Option<i16>,
     #[serde(default)]
     status: Option<i16>,
@@ -156,15 +155,17 @@ struct UpsertBillingPolicyRequest {
     settlement_mode: String,
     /// Stored decimal form (`"0.5000"`); converted to basis points exactly.
     precharge_ratio: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     output_token_ceiling: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     hold_ttl_seconds: i64,
-    #[serde(default)]
+    #[serde(default, with = "sdkwork_utils_rust::serde_int64")]
     min_hold_points: i64,
     max_hold_share: String,
     admission_mode: String,
-    #[serde(default)]
+    #[serde(default, with = "sdkwork_utils_rust::serde_int64")]
     overdraft_envelope_points: i64,
-    #[serde(default)]
+    #[serde(default, with = "sdkwork_utils_rust::serde_int64")]
     credit_limit_points: i64,
     overage_policy: String,
     #[serde(default)]
@@ -262,6 +263,7 @@ struct AuthorizeBillingRequest {
     #[serde(default)]
     api_key_id: Option<String>,
     /// Estimated charge for the hypothetical request, in token-bank points.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     estimated_points: i64,
     /// Wallet owner kind (`USER` or `ORGANIZATION`); `None` means `USER`.
     #[serde(default)]

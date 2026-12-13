@@ -230,9 +230,9 @@ struct PointsLotItemResponse {
     uuid: String,
     account_id: String,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    granted_amount: i64,
+    granted_points: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    remaining_amount: i64,
+    remaining_points: i64,
     source_type: String,
     source_id: String,
     expires_at: Option<String>,
@@ -275,7 +275,7 @@ struct PointsLotAllocationItemResponse {
     ledger_id: String,
     lot_id: String,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    amount: i64,
+    amount_points: i64,
     created_at: String,
 }
 
@@ -1330,7 +1330,7 @@ fn map_points_lot_allocation(value: PointsLotAllocationItem) -> PointsLotAllocat
         uuid: value.uuid,
         ledger_id: value.ledger_id,
         lot_id: value.lot_id,
-        amount: value.amount,
+        amount_points: value.amount_points,
         created_at: value.created_at,
     }
 }
@@ -1368,8 +1368,8 @@ fn map_points_lot(value: PointsLotItem) -> PointsLotItemResponse {
         id: value.id,
         uuid: value.uuid,
         account_id: value.account_id,
-        granted_amount: value.granted_amount,
-        remaining_amount: value.remaining_amount,
+        granted_points: value.granted_points,
+        remaining_points: value.remaining_points,
         source_type: value.source_type,
         source_id: value.source_id,
         expires_at: value.expires_at,
@@ -1430,8 +1430,8 @@ mod tests {
             id: "lot-1".to_owned(),
             uuid: "lot-uuid".to_owned(),
             account_id: "account-1".to_owned(),
-            granted_amount: 100,
-            remaining_amount: 80,
+            granted_points: 100,
+            remaining_points: 80,
             source_type: "grant".to_owned(),
             source_id: "source-1".to_owned(),
             expires_at: None,
@@ -1441,7 +1441,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(points_lot["grantedAmount"], json!("100"));
-        assert_eq!(points_lot["remainingAmount"], json!("80"));
+        assert_eq!(points_lot["grantedPoints"], json!("100"));
+        assert_eq!(points_lot["remainingPoints"], json!("80"));
     }
 }

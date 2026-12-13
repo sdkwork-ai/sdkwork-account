@@ -3,9 +3,9 @@ export interface WalletPointsLot {
   uuid: string;
   accountId: string;
   /** Points granted by this lot. */
-  grantedAmount: string;
+  grantedPoints: string;
   /** Points still spendable in this lot. */
-  remainingAmount: string;
+  remainingPoints: string;
   sourceType: string;
   sourceId: string;
   expiresAt?: string | null;

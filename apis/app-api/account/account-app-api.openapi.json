@@ -1664,7 +1664,7 @@
           "uuid",
           "ledgerId",
           "lotId",
-          "amount",
+          "amountPoints",
           "createdAt"
         ],
         "properties": {
@@ -1680,7 +1680,7 @@
           "lotId": {
             "type": "string"
           },
-          "amount": {
+          "amountPoints": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
@@ -1768,8 +1768,8 @@
           "id",
           "uuid",
           "accountId",
-          "grantedAmount",
-          "remainingAmount",
+          "grantedPoints",
+          "remainingPoints",
           "sourceType",
           "sourceId",
           "status",
@@ -1786,14 +1786,14 @@
           "accountId": {
             "type": "string"
           },
-          "grantedAmount": {
+          "grantedPoints": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true,
             "x-sdkwork-rust-type": "i64"
           },
-          "remainingAmount": {
+          "remainingPoints": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",

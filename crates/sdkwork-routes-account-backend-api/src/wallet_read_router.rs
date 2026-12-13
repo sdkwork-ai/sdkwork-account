@@ -100,30 +100,28 @@ struct BackendWalletReadState {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct WalletAccountsQueryRequest {
-    #[serde(default)]
+    #[serde(default, alias = "organizationId")]
     organization_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "ownerUserId")]
     owner_user_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "ownerType")]
     owner_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "assetType")]
     asset_type: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct WalletTransactionsQueryRequest {
-    #[serde(default)]
+    #[serde(default, alias = "organizationId")]
     organization_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "ownerUserId")]
     owner_user_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "ownerType")]
     owner_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "assetType")]
     asset_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "accountId")]
     account_id: Option<String>,
     #[serde(default)]
     cursor: Option<String>,
@@ -135,11 +133,10 @@ struct WalletTransactionsQueryRequest {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct WalletPointsLotsQueryRequest {
-    #[serde(default)]
+    #[serde(default, alias = "organizationId")]
     organization_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "ownerUserId")]
     owner_user_id: Option<String>,
     #[serde(default)]
     page: Option<i64>,
@@ -248,9 +245,9 @@ struct WalletPointsLotResponse {
     uuid: String,
     account_id: String,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    granted_amount: i64,
+    granted_points: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    remaining_amount: i64,
+    remaining_points: i64,
     source_type: String,
     source_id: String,
     expires_at: Option<String>,
@@ -627,8 +624,8 @@ fn map_points_lot(item: PointsLotItem) -> WalletPointsLotResponse {
         id: item.id,
         uuid: item.uuid,
         account_id: item.account_id,
-        granted_amount: item.granted_amount,
-        remaining_amount: item.remaining_amount,
+        granted_points: item.granted_points,
+        remaining_points: item.remaining_points,
         source_type: item.source_type,
         source_id: item.source_id,
         expires_at: item.expires_at,

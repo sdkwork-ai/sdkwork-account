@@ -25,11 +25,11 @@ export class WalletLedgerEntriesApi {
 
 async list(params?: WalletLedgerEntriesListParams, requestOptions?: ApiRequestOptions): Promise<WalletLedgerEntryListData> {
     const query = buildQueryString([
-      { name: 'organizationId', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
-      { name: 'ownerUserId', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
-      { name: 'ownerType', value: params?.ownerType, style: 'form', explode: true, allowReserved: false },
-      { name: 'assetType', value: params?.assetType, style: 'form', explode: true, allowReserved: false },
-      { name: 'accountId', value: params?.accountId, style: 'form', explode: true, allowReserved: false },
+      { name: 'organization_id', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_user_id', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_type', value: params?.ownerType, style: 'form', explode: true, allowReserved: false },
+      { name: 'asset_type', value: params?.assetType, style: 'form', explode: true, allowReserved: false },
+      { name: 'account_id', value: params?.accountId, style: 'form', explode: true, allowReserved: false },
       { name: 'cursor', value: params?.cursor, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
@@ -55,10 +55,10 @@ export class WalletAccountsApi {
 
 async list(params?: WalletAccountsListParams, requestOptions?: ApiRequestOptions): Promise<WalletAccountListData> {
     const query = buildQueryString([
-      { name: 'organizationId', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
-      { name: 'ownerUserId', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
-      { name: 'ownerType', value: params?.ownerType, style: 'form', explode: true, allowReserved: false },
-      { name: 'assetType', value: params?.assetType, style: 'form', explode: true, allowReserved: false },
+      { name: 'organization_id', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_user_id', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_type', value: params?.ownerType, style: 'form', explode: true, allowReserved: false },
+      { name: 'asset_type', value: params?.assetType, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<WalletAccountListData>(appendQueryString(backendApiPath(`/wallet/accounts`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
   }
@@ -72,7 +72,7 @@ export interface WalletBillingPoliciesListParams {
   pageSize?: number;
 }
 
-export interface WalletBillingPoliciesResolveParams {
+export interface WalletBillingPoliciesRetrieveParams {
   organizationId?: string;
   ownerUserId: string;
   apiKeyId?: string;
@@ -88,8 +88,8 @@ export class WalletBillingPoliciesApi {
 
 async list(params?: WalletBillingPoliciesListParams, requestOptions?: ApiRequestOptions): Promise<WalletBillingPolicyListResponse> {
     const query = buildQueryString([
-      { name: 'organizationId', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
-      { name: 'scopeType', value: params?.scopeType, style: 'form', explode: true, allowReserved: false },
+      { name: 'organization_id', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'scope_type', value: params?.scopeType, style: 'form', explode: true, allowReserved: false },
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
@@ -109,11 +109,11 @@ async deactivate(policyId: string, requestOptions?: ApiRequestOptions): Promise<
     return this.client.request<WalletBillingPolicy | null>(backendApiPath(`/wallet/billing_policies/${serializePathParameter(policyId, { name: 'policyId', style: 'simple', explode: false })}/deactivate`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, sdkworkUnwrapKind: 'item' });
   }
 
-async resolve(params: WalletBillingPoliciesResolveParams, requestOptions?: ApiRequestOptions): Promise<WalletBillingPolicy | null> {
+async retrieve(params: WalletBillingPoliciesRetrieveParams, requestOptions?: ApiRequestOptions): Promise<WalletBillingPolicy | null> {
     const query = buildQueryString([
-      { name: 'organizationId', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
-      { name: 'ownerUserId', value: params.ownerUserId, style: 'form', explode: true, allowReserved: false },
-      { name: 'apiKeyId', value: params.apiKeyId, style: 'form', explode: true, allowReserved: false },
+      { name: 'organization_id', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_user_id', value: params.ownerUserId, style: 'form', explode: true, allowReserved: false },
+      { name: 'api_key_id', value: params.apiKeyId, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<WalletBillingPolicy | null>(appendQueryString(backendApiPath(`/wallet/billing_policy`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'item' });
   }
@@ -206,9 +206,9 @@ async expire(body: ExpirePointsLotsRequest, requestOptions?: ApiRequestOptions):
 
 async list(params?: WalletPointsLotsListParams, requestOptions?: ApiRequestOptions): Promise<WalletPointsLotListData> {
     const query = buildQueryString([
-      { name: 'organizationId', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
-      { name: 'ownerUserId', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
-      { name: 'ownerType', value: params?.ownerType, style: 'form', explode: true, allowReserved: false },
+      { name: 'organization_id', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_user_id', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_type', value: params?.ownerType, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
     ]);

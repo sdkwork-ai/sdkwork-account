@@ -3,6 +3,6 @@ export interface PointsLotAllocationItem {
   uuid: string;
   ledgerId: string;
   lotId: string;
-  amount: string;
+  amountPoints: string;
   createdAt: string;
 }

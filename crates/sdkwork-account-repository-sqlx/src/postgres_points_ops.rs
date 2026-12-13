@@ -694,7 +694,7 @@ fn map_points_lot_allocation(
         uuid: string_cell(row, "uuid"),
         ledger_id: format_i64(integer_cell(row, "ledger_id")),
         lot_id: format_i64(integer_cell(row, "lot_id")),
-        amount: integer_cell(row, "amount"),
+        amount_points: integer_cell(row, "amount"),
         created_at: string_cell(row, "created_at"),
     })
 }

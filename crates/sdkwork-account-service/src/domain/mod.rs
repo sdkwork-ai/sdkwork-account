@@ -116,7 +116,7 @@ pub struct PointsLotAllocationItem {
     pub uuid: String,
     pub ledger_id: String,
     pub lot_id: String,
-    pub amount: i64,
+    pub amount_points: i64,
     pub created_at: String,
 }
 
@@ -177,8 +177,8 @@ pub struct PointsLotItem {
     pub id: String,
     pub uuid: String,
     pub account_id: String,
-    pub granted_amount: i64,
-    pub remaining_amount: i64,
+    pub granted_points: i64,
+    pub remaining_points: i64,
     pub source_type: String,
     pub source_id: String,
     pub expires_at: Option<String>,

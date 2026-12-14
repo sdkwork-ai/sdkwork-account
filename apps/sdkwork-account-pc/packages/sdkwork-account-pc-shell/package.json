@@ -14,8 +14,7 @@
     "@sdkwork/account-pc-core": "workspace:*",
     "@sdkwork/account-pc-wallet": "workspace:*",
     "@sdkwork/ui-pc-react": "workspace:*",
-    "@sdkwork/sdk-common": "workspace:*",
-    "react": "catalog:"
+    "@sdkwork/sdk-common": "workspace:*"
   },
   "peerDependencies": {
     "react": ">=18.2.0 <20.0.0",

@@ -72,7 +72,6 @@
         "development": {
           "httpHosts": [
             "account-dev.sdkwork.com",
-            "account-dev.aidaxuesheng.com",
             "account-dev.birdcoder.com",
             "account-dev.dtupay.com",
             "account-dev.noaper.com",
@@ -93,7 +92,6 @@
         "test": {
           "httpHosts": [
             "account-test.sdkwork.com",
-            "account-test.aidaxuesheng.com",
             "account-test.birdcoder.com",
             "account-test.dtupay.com",
             "account-test.noaper.com",
@@ -114,7 +112,6 @@
         "staging": {
           "httpHosts": [
             "account-staging.sdkwork.com",
-            "account-staging.aidaxuesheng.com",
             "account-staging.birdcoder.com",
             "account-staging.dtupay.com",
             "account-staging.noaper.com",
@@ -155,7 +152,6 @@
       },
       "httpHosts": [
         "account.sdkwork.com",
-        "account.aidaxuesheng.com",
         "account.birdcoder.com",
         "account.dtupay.com",
         "account.noaper.com",
@@ -179,7 +175,6 @@
         "development": {
           "httpHosts": [
             "api-dev.sdkwork.com",
-            "api-dev.aidaxuesheng.com",
             "api-dev.birdcoder.com",
             "api-dev.dtupay.com",
             "api-dev.noaper.com",
@@ -200,7 +195,6 @@
         "test": {
           "httpHosts": [
             "api-test.sdkwork.com",
-            "api-test.aidaxuesheng.com",
             "api-test.birdcoder.com",
             "api-test.dtupay.com",
             "api-test.noaper.com",
@@ -221,7 +215,6 @@
         "staging": {
           "httpHosts": [
             "api-staging.sdkwork.com",
-            "api-staging.aidaxuesheng.com",
             "api-staging.birdcoder.com",
             "api-staging.dtupay.com",
             "api-staging.noaper.com",
@@ -242,7 +235,6 @@
         "demo": {
           "httpHosts": [
             "api-demo.sdkwork.com",
-            "api-demo.aidaxuesheng.com",
             "api-demo.birdcoder.com",
             "api-demo.dtupay.com",
             "api-demo.noaper.com",
@@ -263,7 +255,6 @@
         "production": {
           "httpHosts": [
             "api.sdkwork.com",
-            "api.aidaxuesheng.com",
             "api.birdcoder.com",
             "api.dtupay.com",
             "api.noaper.com",
@@ -284,7 +275,6 @@
       },
       "httpHosts": [
         "api.sdkwork.com",
-        "api.aidaxuesheng.com",
         "api.birdcoder.com",
         "api.dtupay.com",
         "api.noaper.com",

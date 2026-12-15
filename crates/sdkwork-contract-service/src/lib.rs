@@ -1,6 +1,8 @@
 mod billing_policy;
+mod promotion_code_redemption;
 
 pub use billing_policy::*;
+pub use promotion_code_redemption::PromotionCodeRedemptionFailure;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Environment {
@@ -215,6 +217,7 @@ pub enum CommerceServiceErrorKind {
 pub struct CommerceServiceError {
     kind: CommerceServiceErrorKind,
     message: String,
+    promotion_code_redemption_failure: Option<PromotionCodeRedemptionFailure>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -819,10 +822,30 @@ impl CommerceServiceError {
         &self.message
     }
 
+    /// Attaches the stable public coupon-redemption failure code to this error.
+    ///
+    /// The API boundary reads this typed value instead of re-classifying the
+    /// human-readable message, so order and promotion surfaces cannot drift.
+    pub fn with_promotion_code_redemption_failure(
+        mut self,
+        failure: PromotionCodeRedemptionFailure,
+    ) -> Self {
+        self.promotion_code_redemption_failure = Some(failure);
+        self
+    }
+
+    /// Returns the public coupon-redemption failure when this error is one.
+    pub fn promotion_code_redemption_failure(
+        &self,
+    ) -> Option<PromotionCodeRedemptionFailure> {
+        self.promotion_code_redemption_failure
+    }
+
     fn new(kind: CommerceServiceErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
+            promotion_code_redemption_failure: None,
         }
     }
 }

@@ -54,12 +54,16 @@ pub enum PromotionCodeRedemptionFailure {
     BenefitDeliveryFailed = 61117,
     /// The server-side benefit changed between preview and redemption.
     BenefitChanged = 61118,
+    /// The coupon is city-restricted and the caller supplied no city code.
+    CityRequired = 61119,
+    /// The supplied city is outside the coupon's configured city scope.
+    CityNotEligible = 61120,
 }
 
 impl PromotionCodeRedemptionFailure {
     /// Complete catalog; tests assert every entry has distinct code and ledger
     /// metadata and that the documented message table covers the whole set.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::CodeUnavailable,
         Self::CodeOrganizationMismatch,
         Self::CodeNotStarted,
@@ -78,6 +82,8 @@ impl PromotionCodeRedemptionFailure {
         Self::AudienceNotEligible,
         Self::BenefitDeliveryFailed,
         Self::BenefitChanged,
+        Self::CityRequired,
+        Self::CityNotEligible,
     ];
 
     pub const fn code(self) -> i32 {
@@ -105,6 +111,8 @@ impl PromotionCodeRedemptionFailure {
             Self::AudienceNotEligible => "PROMOTION_CODE_AUDIENCE_NOT_ELIGIBLE",
             Self::BenefitDeliveryFailed => "PROMOTION_CODE_BENEFIT_DELIVERY_FAILED",
             Self::BenefitChanged => "PROMOTION_CODE_BENEFIT_CHANGED",
+            Self::CityRequired => "PROMOTION_CODE_CITY_REQUIRED",
+            Self::CityNotEligible => "PROMOTION_CODE_CITY_NOT_ELIGIBLE",
         }
     }
 
@@ -139,6 +147,8 @@ impl PromotionCodeRedemptionFailure {
             Self::AudienceNotEligible => "Coupon audience not eligible",
             Self::BenefitDeliveryFailed => "Coupon redeemed but benefit not delivered",
             Self::BenefitChanged => "Coupon benefit changed",
+            Self::CityRequired => "Coupon city required",
+            Self::CityNotEligible => "Coupon not available in this city",
         }
     }
 
@@ -186,6 +196,10 @@ impl PromotionCodeRedemptionFailure {
             Self::BenefitChanged => {
                 "The coupon benefit changed before it could be redeemed. Refresh the coupon and try again."
             }
+            Self::CityRequired => {
+                "This coupon can only be redeemed in supported cities. Provide the current city code and try again."
+            }
+            Self::CityNotEligible => "This coupon is not available for the provided city.",
         }
     }
 
@@ -214,6 +228,8 @@ impl PromotionCodeRedemptionFailure {
             Self::ClaimedCouponExpired => "errors.result.61115",
             Self::AudienceNotEligible => "errors.result.61116",
             Self::BenefitChanged => "errors.result.61118",
+            Self::CityRequired => "errors.result.61119",
+            Self::CityNotEligible => "errors.result.61120",
         }
     }
 
@@ -239,6 +255,8 @@ impl PromotionCodeRedemptionFailure {
             Self::AudienceNotEligible => "audience_not_eligible",
             Self::BenefitDeliveryFailed => "benefit_delivery_failed",
             Self::BenefitChanged => "benefit_changed",
+            Self::CityRequired => "city_required",
+            Self::CityNotEligible => "city_not_eligible",
         }
     }
 
@@ -292,6 +310,8 @@ impl PromotionCodeRedemptionFailure {
             "claimed user coupon has expired" => Some(Self::ClaimedCouponExpired),
             "promotion coupon audience is not eligible" => Some(Self::AudienceNotEligible),
             "coupon benefit changed before fulfillment" => Some(Self::BenefitChanged),
+            "promotion code requires a cityCode to redeem" => Some(Self::CityRequired),
+            "promotion code is not available in this city" => Some(Self::CityNotEligible),
             _ => None,
         }
     }
@@ -317,6 +337,8 @@ impl PromotionCodeRedemptionFailure {
             61116 => Some(Self::AudienceNotEligible),
             61117 => Some(Self::BenefitDeliveryFailed),
             61118 => Some(Self::BenefitChanged),
+            61119 => Some(Self::CityRequired),
+            61120 => Some(Self::CityNotEligible),
             _ => None,
         }
     }
@@ -405,6 +427,8 @@ mod tests {
                 "idempotency key was replayed with a different coupon code",
                 61110,
             ),
+            ("promotion code requires a cityCode to redeem", 61119),
+            ("promotion code is not available in this city", 61120),
         ];
         for (message, code) in messages {
             assert_eq!(

@@ -2042,8 +2042,12 @@ name = "sdkwork-account-service-host"
 version = "0.1.0"
 dependencies = [
  "sdkwork-account-database-host",
+ "sdkwork-account-repository-sqlx",
+ "sdkwork-account-service",
  "sdkwork-database-spi",
  "sdkwork-database-sqlx",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

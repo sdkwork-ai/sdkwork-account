@@ -184,6 +184,15 @@ impl ExpireTokenBankLotsCommand {
     }
 }
 
+/// Account-owned periodic sweep over every due Token Bank lot. Both filters
+/// are optional; omitting them sweeps every tenant and wallet, including
+/// personal user wallets that the membership service does not own.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SweepExpiredTokenBankLotsCommand {
+    pub tenant_id: Option<String>,
+    pub owner_user_id: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

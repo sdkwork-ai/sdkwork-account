@@ -17,12 +17,16 @@
 //!   cargo test -p sdkwork-account-repository-sqlx --test postgres_billing_policy_live
 //! ```
 
-use sqlx::postgres::PgPoolOptions;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 
 use sdkwork_account_repository_sqlx::PostgresBillingPolicyStore;
 use sdkwork_account_service::{
-    BillingPolicyListQuery, BillingPolicyResolveQuery, UpsertBillingPolicyCommand,
+    BillingPolicyListQuery, BillingPolicyResolveQuery, TeamServiceAvailability,
+    TeamServiceAvailabilityQuery, UpsertBillingPolicyCommand,
 };
 use sdkwork_contract_service::{
     AdmissionDecision, AdmissionRejectCode, BillingAuthorizationQuery, BillingPolicyParams,
@@ -37,6 +41,9 @@ const SUBJECT_REVISIONS: i64 = 500_002;
 const SUBJECT_PAGING: i64 = 500_003;
 const SUBJECT_ADMISSION: i64 = 500_004;
 const SUBJECT_ALLOWANCE: i64 = 500_005;
+const TENANT_TEAM_AVAILABILITY: i64 = 100_009;
+const ORG_TEAM_AVAILABILITY: i64 = 600_009;
+static TEAM_AVAILABILITY_SCHEMA_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// The paging test lists every policy of its tenant, so it owns a tenant of its own;
 /// sharing one with the other tests would let their inserts shift the pages.
@@ -437,10 +444,190 @@ async fn admission_counts_only_live_allowance_lots() {
     );
 }
 
+#[tokio::test]
+async fn team_service_availability_uses_live_lots_and_explicit_byok_policy() {
+    let Some(pool) = isolated_availability_pool().await else {
+        return;
+    };
+    let store = PostgresBillingPolicyStore::new(pool.clone());
+    let tenant_id = TENANT_TEAM_AVAILABILITY;
+    let organization_id = ORG_TEAM_AVAILABILITY;
+
+    let account_id = next_account_id();
+    sqlx::query(
+        "INSERT INTO acct_account
+             (id, uuid, tenant_id, organization_id, owner_type, owner_id, asset_code,
+              currency_code, account_purpose, available_amount, frozen_amount, pending_amount,
+              status, version, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'ORGANIZATION', $4, 'token_bank',
+              'TOKEN_BANK', 'GENERAL', 0, 0, 0, 1, 1, now(), now())",
+    )
+    .bind(account_id)
+    .bind(format!("live-team-wallet-{account_id}"))
+    .bind(tenant_id)
+    .bind(organization_id)
+    .execute(&pool)
+    .await
+    .expect("seed organization token bank wallet");
+
+    let mut command = UpsertBillingPolicyCommand {
+        tenant_id: tenant_id.to_string(),
+        organization_id: Some(organization_id.to_string()),
+        scope_type: 2,
+        scope_id: organization_id.to_string(),
+        priority: 100,
+        policy_code: "live-team-availability".to_owned(),
+        name: "Live team availability".to_owned(),
+        params: user_policy(10_000, 32_768),
+        effective_from: None,
+        effective_to: None,
+        actor_user_id: None,
+    };
+    store
+        .upsert_billing_policy(&command)
+        .await
+        .expect("store organization billing policy");
+
+    let query = TeamServiceAvailabilityQuery {
+        tenant_id: tenant_id.to_string(),
+        organization_id: organization_id.to_string(),
+    };
+    assert_eq!(
+        TeamServiceAvailability::NoUsableCredits,
+        store
+            .team_service_availability(&query)
+            .await
+            .expect("read availability with an empty wallet")
+    );
+
+    let lot_id = account_id + 1;
+    sqlx::query(
+        "INSERT INTO acct_token_bank_lot
+             (id, uuid, tenant_id, organization_id, account_id, owner_type, owner_id,
+              granted_amount, remaining_amount, reserved_amount, source_type, source_id,
+              expires_at, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 'ORGANIZATION', $4, 5, 5, 0, 'test_lot', $6,
+                 now() + interval '1 day', 1, now(), now())",
+    )
+    .bind(lot_id)
+    .bind(format!("live-team-lot-{lot_id}"))
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(account_id)
+    .bind(format!("live-team-source-{lot_id}"))
+    .execute(&pool)
+    .await
+    .expect("seed live unreserved lot");
+    assert_eq!(
+        TeamServiceAvailability::CreditsAvailable { usable_points: 5 },
+        store
+            .team_service_availability(&query)
+            .await
+            .expect("read availability with a live lot")
+    );
+
+    // A legacy/forged user-scoped BYOK row with scope_id 0 must not be picked
+    // up by the organization availability read (which has no invoking user).
+    let forged_policy_id = account_id + 2;
+    sqlx::query(
+        "INSERT INTO acct_billing_policy
+             (id, uuid, tenant_id, organization_id, policy_code, name, scope_type,
+              scope_id, priority, charge_mode, effective_from)
+         VALUES ($1, $2, $3, $4, 'forged-user-zero', 'Forged user zero', 3, 0,
+                 999, 'byok', now())",
+    )
+    .bind(forged_policy_id)
+    .bind(format!("forged-user-zero-{forged_policy_id}"))
+    .bind(tenant_id)
+    .bind(organization_id)
+    .execute(&pool)
+    .await
+    .expect("seed the legacy user scope_id 0 edge row");
+    assert_eq!(
+        TeamServiceAvailability::CreditsAvailable { usable_points: 5 },
+        store
+            .team_service_availability(&query)
+            .await
+            .expect("scope_id 0 user policy must not match the org availability read")
+    );
+    sqlx::query("DELETE FROM acct_billing_policy WHERE id = $1")
+        .bind(forged_policy_id)
+        .execute(&pool)
+        .await
+        .expect("remove the forged zero-scope row");
+
+    // An expired lot with unswept remaining_amount must not count.
+    sqlx::query(
+        "UPDATE acct_token_bank_lot SET expires_at = now() - interval '1 minute' WHERE id = $1",
+    )
+    .bind(lot_id)
+    .execute(&pool)
+    .await
+    .expect("expire the lot without sweeping it");
+    assert_eq!(
+        TeamServiceAvailability::NoUsableCredits,
+        store
+            .team_service_availability(&query)
+            .await
+            .expect("read availability with an expired lot")
+    );
+
+    // Only an explicit organization-scoped BYOK policy bypasses Credits.
+    command.params.charge_mode = ChargeMode::Byok;
+    store
+        .upsert_billing_policy(&command)
+        .await
+        .expect("store organization BYOK policy");
+    assert_eq!(
+        TeamServiceAvailability::ByokExempt,
+        store
+            .team_service_availability(&query)
+            .await
+            .expect("read availability under explicit BYOK")
+    );
+}
+
 fn next_account_id() -> i64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
         .as_nanos();
     (nanos % 1_000_000_000) as i64 + 1_000
+}
+
+/// Self-contained schema so the availability query can run against a local
+/// PostgreSQL without pre-migrating the caller's default search path.
+async fn isolated_availability_pool() -> Option<PgPool> {
+    let url = std::env::var("SDKWORK_ACCOUNT_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("SDKWORK_DATABASE_URL"))
+        .unwrap_or_else(|_| {
+            "postgresql://sdkwork_ai_dev:sdkworkdev123@127.0.0.1:5432/sdkwork_ai_dev".to_owned()
+        });
+    let admin = PgPool::connect(url.trim()).await.ok()?;
+    let sequence = TEAM_AVAILABILITY_SCHEMA_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let schema = format!(
+        "account_team_availability_{}_{}",
+        std::process::id(),
+        sequence
+    );
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .expect("create isolated availability schema");
+    let options = PgConnectOptions::from_str(url.trim())
+        .expect("parse database URL")
+        .options([("search_path", schema.as_str())]);
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .expect("connect isolated availability schema");
+    sqlx::raw_sql(include_str!(
+        "../../../database/ddl/baseline/postgres/0001_account_baseline.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply account baseline in isolated schema");
+    admin.close().await;
+    Some(pool)
 }

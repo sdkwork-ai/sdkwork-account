@@ -549,12 +549,23 @@ impl UpsertBillingPolicyCommand {
     pub fn validate(&self) -> Result<(), CommerceServiceError> {
         crate::validation::require_non_empty("policy_code", &self.policy_code)?;
         crate::validation::require_non_empty("name", &self.name)?;
-        if self.scope_type != crate::queries::BILLING_POLICY_SCOPE_PLATFORM
-            && self.scope_id.trim().is_empty()
-        {
-            return Err(CommerceServiceError::validation(
-                "scope_id is required for a non-platform scope",
-            ));
+        if self.scope_type != crate::queries::BILLING_POLICY_SCOPE_PLATFORM {
+            if self.scope_id.trim().is_empty() {
+                return Err(CommerceServiceError::validation(
+                    "scope_id is required for a non-platform scope",
+                ));
+            }
+            // `0` is the tenant-global sentinel, never a user/API-key/tenant/
+            // organization subject id. Rejecting it at write time removes a
+            // scoped row that resolution could later never legitimately match.
+            let scope_id = self.scope_id.trim().parse::<i64>().map_err(|_| {
+                CommerceServiceError::validation("scope_id must be a positive integer subject id")
+            })?;
+            if scope_id <= 0 {
+                return Err(CommerceServiceError::validation(
+                    "scope_id must be a positive integer subject id for a non-platform scope",
+                ));
+            }
         }
         // The table enforces `effective_to > effective_from`; checking it here turns
         // an inverted window into a validation error instead of a storage failure
@@ -640,5 +651,24 @@ mod tests {
         let mut blank = command(None, None);
         blank.scope_id = "   ".to_owned();
         assert!(blank.validate().is_err());
+    }
+
+    #[test]
+    fn a_non_platform_scope_rejects_the_zero_sentinel_subject_id() {
+        let mut zero = command(None, None);
+        zero.scope_id = "0".to_owned();
+        assert!(zero.validate().is_err());
+        for scope_type in [
+            crate::queries::BILLING_POLICY_SCOPE_USER,
+            crate::queries::BILLING_POLICY_SCOPE_API_KEY,
+        ] {
+            let mut scoped = command(None, None);
+            scoped.scope_type = scope_type;
+            scoped.scope_id = "0".to_owned();
+            assert!(
+                scoped.validate().is_err(),
+                "scope_type {scope_type} must reject scope_id 0"
+            );
+        }
     }
 }

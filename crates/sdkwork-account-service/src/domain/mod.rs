@@ -2,6 +2,8 @@ mod billing_policy;
 pub use billing_policy::*;
 mod token_bank_lot;
 pub use token_bank_lot::*;
+mod team_service_availability;
+pub use team_service_availability::*;
 
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceMoney, CommercePoints,

@@ -16,3 +16,7 @@ path = "src/lib.rs"
 sdkwork-database-sqlx.workspace = true
 sdkwork-database-spi.workspace = true
 sdkwork_account_database_host.workspace = true
+sdkwork_account_repository_sqlx.workspace = true
+sdkwork_account_service.workspace = true
+tokio.workspace = true
+tracing.workspace = true

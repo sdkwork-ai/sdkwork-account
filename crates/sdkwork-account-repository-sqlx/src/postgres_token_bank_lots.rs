@@ -11,7 +11,8 @@ use chrono::{DateTime, Utc};
 use sdkwork_account_service::{
     AccountTokenBankLotPort, AppendLedgerEntryCommand, CapTokenBankLotSourceCommand,
     CapTokenBankLotSourceOutcome, ExpireTokenBankLotsCommand, ExpireTokenBankLotsOutcome,
-    GrantTokenBankLotCommand, GrantTokenBankLotOutcome, TokenBankLotCapItem, TokenBankLotItem,
+    GrantTokenBankLotCommand, GrantTokenBankLotOutcome, SweepExpiredTokenBankLotsCommand,
+    SweepExpiredTokenBankLotsOutcome, TokenBankLotCapItem, TokenBankLotItem,
     TokenBankLotPostingReceipt,
 };
 use sdkwork_contract_service::{
@@ -1693,6 +1694,94 @@ impl PostgresCommerceAccountStore {
             .await
             .map_err(|error| store_error("failed to commit token bank expire", error))?;
         Ok(outcome)
+    }
+
+    /// Expires every due active lot, across tenants and wallet owner types, via
+    /// the account-owned idempotent expiry path. Optional tenant/owner filters
+    /// narrow the scope. Each (tenant, organization) group uses a fresh
+    /// deterministic-prefixed request key (the sweep itself has no caller
+    /// idempotency key), so a later sweep sees only newly due lots and never
+    /// expires the same allowance twice.
+    pub async fn sweep_expired_token_bank_lots(
+        &self,
+        command: SweepExpiredTokenBankLotsCommand,
+    ) -> Result<SweepExpiredTokenBankLotsOutcome, CommerceServiceError> {
+        let tenant_filter = command
+            .tenant_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| parse_subject_i64("tenant_id", value))
+            .transpose()?;
+        let owner_filter = command
+            .owner_user_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| parse_subject_i64("owner_user_id", value))
+            .transpose()?;
+        let now = Utc::now().to_rfc3339();
+        let groups = sqlx::query(
+            r#"
+            SELECT DISTINCT
+                account.tenant_id AS tenant_id,
+                account.organization_id AS organization_id
+            FROM acct_token_bank_lot lot
+            INNER JOIN acct_account account
+                ON account.id = lot.account_id
+               AND account.tenant_id = lot.tenant_id
+            WHERE lot.status = $1
+              AND lot.remaining_amount > 0
+              AND lot.expires_at IS NOT NULL
+              AND lot.expires_at <= CAST($4 AS TIMESTAMPTZ)
+              AND ($2::BIGINT IS NULL OR account.tenant_id = $2)
+              AND ($3::BIGINT IS NULL OR account.owner_id = $3)
+            ORDER BY account.tenant_id, account.organization_id
+            "#,
+        )
+        .bind(TOKEN_BANK_LOT_STATUS_ACTIVE)
+        .bind(tenant_filter)
+        .bind(owner_filter)
+        .bind(&now)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to find due token bank lot owners", error))?;
+        let mut expired_lot_count = 0i64;
+        let mut expired_total = 0i128;
+        for row in &groups {
+            let tenant = integer_cell(row, "tenant_id").to_string();
+            let organization = integer_cell(row, "organization_id").to_string();
+            let sweep_key = format!(
+                "acct-tbk-sweep:{}:{}:{}",
+                tenant,
+                organization,
+                next_entity_uuid()
+            );
+            let expire = ExpireTokenBankLotsCommand::new(
+                &tenant,
+                Some(&organization),
+                command.owner_user_id.as_deref(),
+                None,
+                &sweep_key,
+                &sweep_key,
+            )?;
+            let hash = crate::hold_request_hash(&format!(
+                "{}|{}|{}|{}|{}",
+                expire.tenant_id,
+                expire.organization_id.as_deref().unwrap_or(""),
+                expire.owner_user_id.as_deref().unwrap_or(""),
+                expire.request_no,
+                expire.idempotency_key
+            ))?;
+            let outcome = self.expire_token_bank_lots(expire, hash).await?;
+            expired_lot_count += outcome.expired_lot_count;
+            expired_total += outcome.expired_amount_total.parse::<i128>().unwrap_or(0);
+        }
+        Ok(SweepExpiredTokenBankLotsOutcome {
+            tenant_groups_checked: groups.len() as i64,
+            expired_lot_count,
+            expired_amount_total: expired_total.to_string(),
+        })
     }
 }
 

@@ -473,6 +473,19 @@ pub struct BillingPolicyResolveQuery {
     pub api_key_id: Option<String>,
 }
 
+/// Asks the account domain for the service availability of one team
+/// organization.
+///
+/// The ids are the verified server-resolved tenant and organization, never a
+/// client selector. There is deliberately no invoking user or API key: seat
+/// allocation evaluates the organization-level funding subject, so only the
+/// organization, tenant and platform billing policy scopes can apply.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TeamServiceAvailabilityQuery {
+    pub tenant_id: String,
+    pub organization_id: String,
+}
+
 /// Lists stored policies for the admin surface.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BillingPolicyListQuery {

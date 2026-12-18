@@ -8,6 +8,7 @@ use crate::{
     CapTokenBankLotSourceCommand, CapTokenBankLotSourceOutcome, CompensateLedgerFenceCommand,
     CompensateLedgerFenceOutcome, ExpireTokenBankLotsCommand, ExpireTokenBankLotsOutcome,
     GrantTokenBankLotCommand, GrantTokenBankLotOutcome, LedgerEntryDraft, StoreListPage,
+    TeamServiceAvailability, TeamServiceAvailabilityQuery,
     WalletAccountItem, WalletAccountListQuery, WalletOperation, WalletOperationQuery,
     WalletOverview, WalletTransactionDetailQuery, WalletTransactionItem,
     WalletTransactionListQuery,
@@ -186,3 +187,22 @@ pub trait BillingAdmissionPort: Send + Sync + std::fmt::Debug {
 }
 
 pub const BILLING_ADMISSION_PORT: &str = "billing.admission";
+
+/// Async account-owned team service availability boundary.
+///
+/// Consumers (for example membership seat allocation) ask the account domain
+/// instead of reading Token Bank lots or billing-policy rows themselves.
+pub type TeamServiceAvailabilityFuture<'a> = Pin<
+    Box<
+        dyn Future<Output = Result<TeamServiceAvailability, CommerceServiceError>> + Send + 'a,
+    >,
+>;
+
+pub trait TeamServiceAvailabilityPort: Send + Sync + std::fmt::Debug {
+    fn team_service_availability<'a>(
+        &'a self,
+        query: TeamServiceAvailabilityQuery,
+    ) -> TeamServiceAvailabilityFuture<'a>;
+}
+
+pub const TEAM_SERVICE_AVAILABILITY_PORT: &str = "team.service.availability";

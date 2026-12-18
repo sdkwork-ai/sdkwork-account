@@ -45,6 +45,7 @@ fn contribution_from(
 }
 
 pub async fn assemble_api_router(host: Arc<AccountServiceHost>) -> ApiAssembly {
+    host.spawn_token_bank_lot_expiry_worker();
     let mut router = Router::new();
     router = router.merge(sdkwork_routes_account_app_api::build_account_app_router(
         host.clone(),
@@ -102,6 +103,7 @@ pub async fn assemble_app_api_contribution_with_pool(
 pub async fn assemble_app_api_contribution(
     host: Arc<AccountServiceHost>,
 ) -> ApiAssemblyContribution {
+    host.spawn_token_bank_lot_expiry_worker();
     let router = sdkwork_routes_account_app_api::build_account_app_router(host.clone());
     ApiAssemblyContribution::from_manifest(
         "sdkwork-account",

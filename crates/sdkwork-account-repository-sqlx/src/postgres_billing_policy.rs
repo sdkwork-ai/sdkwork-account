@@ -9,8 +9,10 @@
 use sdkwork_account_service::{
     AccountCapacity, AdmissionDecision, BillingAdmission, BillingAdmissionPort,
     BillingAuthorizationQuery, BillingPolicyItem, BillingPolicyListQuery, BillingPolicyParams,
-    BillingPolicyResolvePort, BillingPolicyResolveQuery, SetBillingPolicyStatusCommand,
-    StoreListPage, UpsertBillingPolicyCommand, authorize,
+    BillingPolicyResolvePort, BillingPolicyResolveQuery, ChargeMode, SetBillingPolicyStatusCommand,
+    StoreListPage, TeamServiceAvailability, TeamServiceAvailabilityFuture,
+    TeamServiceAvailabilityPort, TeamServiceAvailabilityQuery, UpsertBillingPolicyCommand,
+    authorize,
 };
 use sdkwork_contract_service::CommerceServiceError;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -86,8 +88,12 @@ impl PostgresBillingPolicyStore {
               AND effective_from <= now()
               AND (effective_to IS NULL OR effective_to > now())
               AND (
-                    ($3::bigint IS NOT NULL AND scope_type = 4 AND scope_id = $3)
-                 OR (scope_type = 3 AND scope_id = $4)
+                    -- A user/API-key scoped policy needs a real positive
+                    -- subject id. `0` is the tenant-global sentinel and must
+                    -- never match a user or API-key scope.
+                    ($3::bigint IS NOT NULL AND $3::bigint > 0
+                     AND scope_type = 4 AND scope_id = $3)
+                 OR ($4::bigint > 0 AND scope_type = 3 AND scope_id = $4)
                  OR (scope_type = 2 AND scope_id = $2)
                  OR (scope_type = 1 AND scope_id = $1)
                  OR scope_type = 0
@@ -400,6 +406,52 @@ async fn allowance_snapshot(
     Ok((allowance, trial))
 }
 
+struct TokenBankWalletSnapshot {
+    account_id: i64,
+    available_amount: i64,
+    frozen_amount: i64,
+}
+
+async fn load_token_bank_wallet_snapshot(
+    pool: &PgPool,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_type: &str,
+    owner_id: i64,
+) -> Result<Option<TokenBankWalletSnapshot>, CommerceServiceError> {
+    let row = sqlx::query(
+        r#"
+        SELECT id, available_amount, frozen_amount
+        FROM acct_account
+        WHERE tenant_id = $1 AND organization_id = $2 AND owner_type = $3
+          AND owner_id = $4 AND asset_code = 'token_bank'
+          AND account_purpose = 'GENERAL'
+        LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_type)
+    .bind(owner_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| store_error("failed to read the wallet snapshot", error))?;
+    match row {
+        Some(row) => Ok(Some(TokenBankWalletSnapshot {
+            account_id: row
+                .try_get::<i64, _>("id")
+                .map_err(|error| store_error("wallet account id", error))?,
+            available_amount: row
+                .try_get::<i64, _>("available_amount")
+                .map_err(|error| store_error("wallet available amount", error))?,
+            frozen_amount: row
+                .try_get::<i64, _>("frozen_amount")
+                .map_err(|error| store_error("wallet frozen amount", error))?,
+        })),
+        None => Ok(None),
+    }
+}
+
 fn billing_policy_row(
     row: &sqlx::postgres::PgRow,
 ) -> Result<BillingPolicyItem, CommerceServiceError> {
@@ -519,33 +571,19 @@ impl PostgresBillingPolicyStore {
             Some(value) => parse_subject_i64("wallet_owner_id", value)?,
             None => owner_user_id,
         };
-        let wallet = sqlx::query(
-            r#"
-            SELECT id, available_amount, frozen_amount
-            FROM acct_account
-            WHERE tenant_id = $1 AND organization_id = $2 AND owner_type = $3
-              AND owner_id = $4 AND asset_code = 'token_bank'
-              AND account_purpose = 'GENERAL'
-            LIMIT 1
-            "#,
+        let wallet = load_token_bank_wallet_snapshot(
+            &self.pool,
+            tenant_id,
+            organization_id,
+            &owner_type,
+            owner_id,
         )
-        .bind(tenant_id)
-        .bind(organization_id)
-        .bind(&owner_type)
-        .bind(owner_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| store_error("failed to read the wallet snapshot", error))?;
+        .await?;
         let (account_id, available_points, frozen_points) = match wallet {
-            Some(row) => (
-                Some(
-                    row.try_get::<i64, _>("id")
-                        .map_err(|error| store_error("wallet account id", error))?,
-                ),
-                row.try_get::<i64, _>("available_amount")
-                    .map_err(|error| store_error("wallet available amount", error))?,
-                row.try_get::<i64, _>("frozen_amount")
-                    .map_err(|error| store_error("wallet frozen amount", error))?,
+            Some(wallet) => (
+                Some(wallet.account_id),
+                wallet.available_amount,
+                wallet.frozen_amount,
             ),
             None => (None, 0, 0),
         };
@@ -591,6 +629,71 @@ impl PostgresBillingPolicyStore {
             hold_points,
         })
     }
+
+    /// Reads account-owned enterprise service availability for one team
+    /// organization.
+    ///
+    /// The organization-level billing policy is resolved with the same scope
+    /// precedence as [`Self::resolve_billing_policy`] (organization, tenant,
+    /// platform). Only an explicit `ChargeMode::Byok` bypasses the Credits
+    /// requirement. Otherwise usable Token Bank Credits must be positive;
+    /// expired, inactive or reserved amounts never count. Wallets without any
+    /// lot rows keep the account admission legacy aggregate fallback.
+    pub async fn team_service_availability(
+        &self,
+        query: &TeamServiceAvailabilityQuery,
+    ) -> Result<TeamServiceAvailability, CommerceServiceError> {
+        let tenant_id = parse_subject_i64("tenant_id", &query.tenant_id)?;
+        let organization_id = parse_subject_i64("organization_id", &query.organization_id)?;
+        if organization_id <= 0 {
+            return Err(CommerceServiceError::validation(
+                "team service availability requires a positive organization_id",
+            ));
+        }
+        let policy = self
+            .resolve_billing_policy(&BillingPolicyResolveQuery {
+                tenant_id: query.tenant_id.clone(),
+                organization_id: Some(query.organization_id.clone()),
+                owner_user_id: "0".to_owned(),
+                api_key_id: None,
+            })
+            .await?;
+        if let Some(policy) = policy {
+            let params = policy.params()?;
+            if params.charge_mode == ChargeMode::Byok {
+                return Ok(TeamServiceAvailability::ByokExempt);
+            }
+        }
+        let usable_points =
+            organization_token_bank_usable_points(&self.pool, tenant_id, organization_id).await?;
+        if usable_points > 0 {
+            Ok(TeamServiceAvailability::CreditsAvailable { usable_points })
+        } else {
+            Ok(TeamServiceAvailability::NoUsableCredits)
+        }
+    }
+}
+
+async fn organization_token_bank_usable_points(
+    pool: &PgPool,
+    tenant_id: i64,
+    organization_id: i64,
+) -> Result<i64, CommerceServiceError> {
+    let Some(wallet) = load_token_bank_wallet_snapshot(
+        pool,
+        tenant_id,
+        organization_id,
+        "ORGANIZATION",
+        organization_id,
+    )
+    .await?
+    else {
+        return Ok(0);
+    };
+    let usable = token_bank_usable_remaining(pool, tenant_id, wallet.account_id)
+        .await?
+        .unwrap_or(wallet.available_amount);
+    Ok(usable.max(0))
 }
 
 async fn token_bank_usable_remaining(
@@ -634,5 +737,16 @@ impl BillingAdmissionPort for PostgresBillingPolicyStore {
         query: BillingAuthorizationQuery,
     ) -> sdkwork_account_service::BillingAdmissionFuture<'a> {
         Box::pin(async move { PostgresBillingPolicyStore::evaluate_billing(self, &query).await })
+    }
+}
+
+impl TeamServiceAvailabilityPort for PostgresBillingPolicyStore {
+    fn team_service_availability<'a>(
+        &'a self,
+        query: TeamServiceAvailabilityQuery,
+    ) -> TeamServiceAvailabilityFuture<'a> {
+        Box::pin(async move {
+            PostgresBillingPolicyStore::team_service_availability(self, &query).await
+        })
     }
 }

@@ -88,3 +88,12 @@ pub struct ExpireTokenBankLotsOutcome {
     pub expired_lot_count: i64,
     pub expired_amount_total: String,
 }
+
+/// Aggregate result of the account-owned due-lot sweep. A second sweep over an
+/// already-swept set sees no due lots and therefore expires nothing twice.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SweepExpiredTokenBankLotsOutcome {
+    pub tenant_groups_checked: i64,
+    pub expired_lot_count: i64,
+    pub expired_amount_total: String,
+}

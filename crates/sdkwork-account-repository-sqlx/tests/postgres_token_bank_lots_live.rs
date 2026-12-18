@@ -22,7 +22,7 @@ use sdkwork_account_service::{
     AppendLedgerEntryCommand, CapTokenBankLotSourceCommand, CapTokenBankLotSourceOutcome,
     CreateAccountHoldCommand, ExpireTokenBankLotsCommand, ExpireTokenBankLotsOutcome,
     GrantTokenBankLotCommand, GrantTokenBankLotOutcome, ReleaseAccountHoldCommand,
-    SettleAccountHoldCommand,
+    SettleAccountHoldCommand, SweepExpiredTokenBankLotsCommand,
 };
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceMoney, CommerceRequestHash,
@@ -1686,5 +1686,106 @@ async fn transfer_moves_token_bank_lots_and_preserves_expiry() {
     assert!(
         moved.1.is_some(),
         "transfer must preserve the source lot expiry"
+    );
+}
+
+#[tokio::test]
+async fn account_owned_sweep_expires_due_personal_and_team_lots_once() {
+    let Some(pool) = baseline_pool().await else {
+        return;
+    };
+    migrate(&pool).await;
+    let store = PostgresCommerceAccountStore::new(pool.clone());
+    let personal = grant(
+        &store,
+        "",
+        None,
+        USER,
+        None,
+        "500",
+        "personal_grant",
+        "personal-cycle-1",
+        "personal-expire-posting",
+        Some(&future(1)),
+        "personal-expire-grant",
+        false,
+    )
+    .await
+    .expect("grant the personal wallet lot");
+    let team = grant(
+        &store,
+        "",
+        Some(ORG),
+        ORG,
+        Some(("ORGANIZATION", "GENERAL")),
+        "200",
+        "team_seat_credit",
+        "sub-1:cycle-2026-12",
+        "team-expire-posting",
+        Some(&future(1)),
+        "team-expire-grant",
+        true,
+    )
+    .await
+    .expect("grant the organization team-credit lot");
+    let personal_account = personal.account.id.parse::<i64>().expect("personal account id");
+    let team_account = team.account.id.parse::<i64>().expect("team account id");
+    let personal_lot = personal.lot.id.parse::<i64>().expect("personal lot id");
+    let team_lot = team.lot.id.parse::<i64>().expect("team lot id");
+    sqlx::query(
+        "UPDATE acct_token_bank_lot
+         SET expires_at = now() - interval '1 minute'
+         WHERE id = $1 OR id = $2",
+    )
+    .bind(personal_lot)
+    .bind(team_lot)
+    .execute(&pool)
+    .await
+    .expect("make both lots due");
+    assert_eq!((500, 0), account_balances(&pool, personal_account).await);
+    assert_eq!((200, 0), account_balances(&pool, team_account).await);
+
+    let swept = store
+        .sweep_expired_token_bank_lots(SweepExpiredTokenBankLotsCommand::default())
+        .await
+        .expect("account-owned due-lot sweep");
+    assert_eq!(2, swept.expired_lot_count);
+    assert_eq!("700", swept.expired_amount_total);
+    assert_eq!(
+        2, swept.tenant_groups_checked,
+        "personal and organization wallets are separate groups"
+    );
+    assert_eq!((0, 0), account_balances(&pool, personal_account).await);
+    assert_eq!((0, 0), account_balances(&pool, team_account).await);
+    assert_eq!((0, 0), lot_totals(&pool, personal_account).await);
+    assert_eq!((0, 0), lot_totals(&pool, team_account).await);
+    let ledger_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM acct_ledger_entry
+         WHERE tenant_id = $1 AND business_type = 'token_bank_expire'",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("count expiry ledger entries");
+    assert_eq!(2, ledger_count);
+
+    let replay = store
+        .sweep_expired_token_bank_lots(SweepExpiredTokenBankLotsCommand::default())
+        .await
+        .expect("second due-lot sweep");
+    assert_eq!(0, replay.expired_lot_count);
+    assert_eq!("0", replay.expired_amount_total);
+    assert_eq!(0, replay.tenant_groups_checked);
+    let ledger_after: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM acct_ledger_entry
+         WHERE tenant_id = $1 AND business_type = 'token_bank_expire'",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("count expiry ledger entries after replay");
+    assert_eq!(
+        ledger_count, ledger_after,
+        "a second sweep must not expire or audit any lot twice"
     );
 }

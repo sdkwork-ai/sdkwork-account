@@ -14,6 +14,10 @@ use sqlx::{Postgres, Row, Transaction};
 use crate::postgres_account::PostgresCommerceAccountStore;
 use crate::postgres_account::StoredAccount;
 use crate::postgres_account::{format_amount_minor, parse_amount_minor};
+use crate::postgres_token_bank_lots::{
+    apply_token_bank_reservation_plan, plan_token_bank_reservations, reserve_token_bank_lots,
+    transfer_token_bank_lots,
+};
 use crate::store::{
     account_guard::{
         ensure_hold_not_expired, require_positive_amount, validate_account_owner_scope,
@@ -156,6 +160,23 @@ impl PostgresCommerceAccountStore {
         .await
         .map_err(|error| store_error("failed to insert account hold", error))?;
 
+        if command.asset_type == CommerceAccountAssetType::TokenBank {
+            let lot_hold_amount = i64::try_from(hold_amount).map_err(|_| {
+                CommerceServiceError::validation("hold amount exceeds supported lot range")
+            })?;
+            reserve_token_bank_lots(
+                &mut tx,
+                tenant_id,
+                account.organization_id,
+                account.id,
+                hold_id,
+                &hold_uuid,
+                lot_hold_amount,
+                &now,
+            )
+            .await?;
+        }
+
         let hold = load_hold_by_uuid(&mut tx, tenant_id, &hold_uuid).await?;
         complete_idempotency_scoped(
             &mut tx,
@@ -244,7 +265,9 @@ impl PostgresCommerceAccountStore {
         ensure_hold_not_expired(hold.expires_at.as_deref(), &now)?;
         let hold_organization_id = org_id_from_option(hold.organization_id.as_deref())?;
         let hold_amount = parse_amount_minor(&hold.amount)?;
-        let account = load_account_by_internal_id(
+        let hold_internal_id = parse_subject_i64("hold_id", &hold.id)?;
+        let asset_type = asset_type_from_code(&hold.asset_type)?;
+        let account = load_account_by_internal_id_for_update(
             &mut tx,
             tenant_id,
             parse_subject_i64("account_id", &hold.account_id)?,
@@ -262,10 +285,32 @@ impl PostgresCommerceAccountStore {
                 "hold release exceeds frozen balance",
             ));
         }
+        let token_bank_plan = if asset_type == CommerceAccountAssetType::TokenBank {
+            let plan =
+                plan_token_bank_reservations(&mut tx, tenant_id, hold_internal_id, 0, &now).await?;
+            let expected = i64::try_from(hold_amount).map_err(|_| {
+                CommerceServiceError::validation("hold amount exceeds supported lot range")
+            })?;
+            if plan.total_reserved == 0 {
+                None
+            } else if plan.total_reserved != expected {
+                return Err(CommerceServiceError::invalid_state(
+                    "token bank hold lot reservations do not cover the frozen hold amount",
+                ));
+            } else {
+                Some(plan)
+            }
+        } else {
+            None
+        };
+        let returned = token_bank_plan
+            .as_ref()
+            .map(|plan| i128::from(plan.returned))
+            .unwrap_or(hold_amount);
         let account = update_account_balances(
             &mut tx,
             &account,
-            &format_amount_minor(available + hold_amount),
+            &format_amount_minor(available + returned),
             &format_amount_minor(frozen - hold_amount),
             &now,
         )
@@ -289,6 +334,10 @@ impl PostgresCommerceAccountStore {
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to release account hold", error))?;
+
+        if let Some(plan) = token_bank_plan.as_ref() {
+            apply_token_bank_reservation_plan(&mut tx, tenant_id, &now, plan).await?;
+        }
 
         let hold = load_hold_by_uuid(&mut tx, tenant_id, &command.hold_id).await?;
         complete_idempotency_scoped(
@@ -407,7 +456,10 @@ impl PostgresCommerceAccountStore {
         let (hold_amount, settled_amount) =
             Self::validated_capture_amounts(&hold.amount, command.settled_amount.as_deref())?;
         let account_id = parse_subject_i64("account_id", &hold.account_id)?;
-        let account = load_account_by_internal_id(&mut tx, tenant_id, account_id).await?;
+        let asset_type = asset_type_from_code(&hold.asset_type)?;
+        let hold_internal_id = parse_subject_i64("hold_id", &hold.id)?;
+        let account =
+            load_account_by_internal_id_for_update(&mut tx, tenant_id, account_id).await?;
         if account.organization_id != hold_organization_id {
             return Err(CommerceServiceError::not_found(
                 "account hold organization scope does not match the account",
@@ -434,8 +486,35 @@ impl PostgresCommerceAccountStore {
             plan_allowance_consumption(&mut tx, tenant_id, account_id, settled_points).await?;
         let covered: i128 = planned.iter().map(|item| i128::from(item.amount)).sum();
         let wallet_spent = settled_amount - covered;
+        let token_bank_plan = if asset_type == CommerceAccountAssetType::TokenBank {
+            let capture = i64::try_from(wallet_spent).map_err(|_| {
+                CommerceServiceError::invalid_state(
+                    "settled amount exceeds supported token bank lot range",
+                )
+            })?;
+            let plan =
+                plan_token_bank_reservations(&mut tx, tenant_id, hold_internal_id, capture, &now)
+                    .await?;
+            let expected = i64::try_from(hold_amount).map_err(|_| {
+                CommerceServiceError::invalid_state("hold amount exceeds supported lot range")
+            })?;
+            if plan.total_reserved == 0 {
+                None
+            } else if plan.total_reserved != expected {
+                return Err(CommerceServiceError::invalid_state(
+                    "token bank hold lot reservations do not cover the frozen hold amount",
+                ));
+            } else {
+                Some(plan)
+            }
+        } else {
+            None
+        };
         let available = parse_amount_minor(&account.available_amount)?;
-        let returned = hold_amount - wallet_spent;
+        let returned = token_bank_plan
+            .as_ref()
+            .map(|plan| i128::from(plan.returned))
+            .unwrap_or(hold_amount - wallet_spent);
         let next_available = available.checked_add(returned).ok_or_else(|| {
             CommerceServiceError::storage("hold settle available balance overflow")
         })?;
@@ -448,7 +527,6 @@ impl PostgresCommerceAccountStore {
         )
         .await?;
 
-        let asset_type = asset_type_from_code(&hold.asset_type)?;
         let ledger_entry = append_settlement_ledger(
             &mut tx,
             SettlementLedgerInput {
@@ -462,7 +540,9 @@ impl PostgresCommerceAccountStore {
             },
         )
         .await?;
-        if !planned.is_empty() {
+        if let Some(plan) = token_bank_plan.as_ref() {
+            apply_token_bank_reservation_plan(&mut tx, tenant_id, &now, plan).await?;
+        } else if !planned.is_empty() {
             let ledger_id = parse_subject_i64("ledger_id", &ledger_entry.id)?;
             apply_allowance_consumption(&mut tx, tenant_id, account_id, ledger_id, &planned)
                 .await?;
@@ -806,6 +886,28 @@ impl PostgresCommerceAccountStore {
         )
         .await?;
 
+        if command.asset_type == CommerceAccountAssetType::TokenBank {
+            let lot_amount = i64::try_from(amount).map_err(|_| {
+                CommerceServiceError::validation("transfer amount exceeds supported lot range")
+            })?;
+            let debit_ledger_id = parse_subject_i64("ledger_id", &debit_entry.id)?;
+            let credit_ledger_id = parse_subject_i64("ledger_id", &credit_entry.id)?;
+            transfer_token_bank_lots(
+                &mut tx,
+                tenant_id,
+                &from_account,
+                &to_account,
+                lot_amount,
+                debit_ledger_id,
+                &debit_entry.uuid,
+                credit_ledger_id,
+                &credit_entry.uuid,
+                &command.business_no,
+                &now,
+            )
+            .await?;
+        }
+
         if command.asset_type == CommerceAccountAssetType::Points {
             let lot_amount = i64::try_from(amount).map_err(|_| {
                 CommerceServiceError::validation("points amount exceeds supported lot range")
@@ -848,9 +950,10 @@ impl PostgresCommerceAccountStore {
             r#"
             INSERT INTO acct_transfer
                 (id, uuid, tenant_id, organization_id, from_account_id, to_account_id, asset_code,
-                 amount, status, business_type, business_no, idempotency_key, request_no,
-                 journal_id, trace_id, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, CAST($8 AS BIGINT), $9, $10, $11, $12, $13, $14, $15, $16::timestamptz)
+                 currency_code, amount, status, business_type, business_no, idempotency_key,
+                 request_no, journal_id, trace_id, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CAST($9 AS BIGINT), $10, $11, $12, $13,
+                    $14, $15, $16, $17::timestamptz)
             "#,
         )
         .bind(transfer_id)
@@ -860,6 +963,7 @@ impl PostgresCommerceAccountStore {
         .bind(from_account.id)
         .bind(to_account.id)
         .bind(asset_code_from_type(&command.asset_type))
+        .bind(&from_account.currency_code)
         .bind(command.amount.as_str())
         .bind(TRANSFER_STATUS_COMPLETED)
         .bind(&command.business_type)
@@ -934,7 +1038,7 @@ impl PostgresCommerceAccountStore {
     /// The per-tenant sweep (`expire_expired_holds`) needs a tenant and an
     /// organization, so nothing but an operator-triggered call ever ran it. An
     /// abandoned request therefore left its reservation frozen until someone
-    /// happened to sweep that tenant — in the production incident two such holds
+    /// happened to sweep that tenant —in the production incident two such holds
     /// kept 44% of a wallet unavailable for the full TTL. This sweep is the
     /// maintenance path: it walks expired holds globally in batches, locks each
     /// batch with `SKIP LOCKED` so concurrent sweeps cannot collide, and returns
@@ -985,17 +1089,11 @@ impl PostgresCommerceAccountStore {
                 // yields the empty string (sqlx cannot decode an INT8 cell as
                 // String), and `parse_amount_minor("")` then rejects the sweep with
                 // "money amount must be a non-negative number with up to 6 decimal
-                // places" — aborting the whole transaction, so no expired hold was
+                // places" —aborting the whole transaction, so no expired hold was
                 // ever released and the frozen balance stayed unavailable.
                 let amount = format_i64(integer_cell(&row, "amount"));
                 expire_one_expired_hold_postgres(
-                    &mut tx,
-                    tenant_id,
-                    account_id,
-                    &hold_uuid,
-                    &amount,
-                    CommerceAccountAssetType::TokenBank,
-                    &now,
+                    &mut tx, tenant_id, account_id, &hold_uuid, &amount, &now,
                 )
                 .await?;
                 expired_hold_count += 1;
@@ -1073,7 +1171,7 @@ impl PostgresCommerceAccountStore {
         loop {
             let rows = sqlx::query(
                 r#"
-                SELECT hold.uuid, hold.account_id, hold.amount, hold.asset_code
+                SELECT hold.uuid, hold.account_id, hold.amount
                 FROM acct_hold hold
                 INNER JOIN acct_account account
                     ON account.id = hold.account_id
@@ -1110,9 +1208,8 @@ impl PostgresCommerceAccountStore {
                 let account_id = integer_cell(&row, "account_id");
                 // Same BIGINT-decoded-as-text defect as the global sweep above.
                 let amount = format_i64(integer_cell(&row, "amount"));
-                let asset_type = asset_type_from_code(&string_cell(&row, "asset_code"))?;
                 expire_one_expired_hold_postgres(
-                    &mut tx, tenant_id, account_id, &hold_uuid, &amount, asset_type, &now,
+                    &mut tx, tenant_id, account_id, &hold_uuid, &amount, &now,
                 )
                 .await?;
                 expired_hold_count += 1;
@@ -1174,11 +1271,26 @@ async fn expire_one_expired_hold_postgres(
     account_id: i64,
     hold_uuid: &str,
     hold_amount_text: &str,
-    _asset_type: CommerceAccountAssetType,
     now: &str,
 ) -> Result<(), CommerceServiceError> {
     let hold_amount = parse_amount_minor(hold_amount_text)?;
-    let account = load_account_by_internal_id(tx, tenant_id, account_id).await?;
+    let hold_row = sqlx::query(
+        r#"
+        SELECT id, asset_code
+        FROM acct_hold
+        WHERE tenant_id = $1 AND uuid = $2
+        LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(hold_uuid)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to load expired hold for lot release", error))?
+    .ok_or_else(|| CommerceServiceError::not_found("account hold was not found"))?;
+    let hold_id = integer_cell(&hold_row, "id");
+    let asset_type = asset_type_from_code(&string_cell(&hold_row, "asset_code"))?;
+    let account = load_account_by_internal_id_for_update(tx, tenant_id, account_id).await?;
     let available = parse_amount_minor(&account.available_amount)?;
     let frozen = parse_amount_minor(&account.frozen_amount)?;
     if frozen < hold_amount {
@@ -1186,10 +1298,31 @@ async fn expire_one_expired_hold_postgres(
             "hold expire exceeds frozen balance",
         ));
     }
+    let token_bank_plan = if asset_type == CommerceAccountAssetType::TokenBank {
+        let plan = plan_token_bank_reservations(tx, tenant_id, hold_id, 0, now).await?;
+        let expected = i64::try_from(hold_amount).map_err(|_| {
+            CommerceServiceError::validation("hold amount exceeds supported lot range")
+        })?;
+        if plan.total_reserved == 0 {
+            None
+        } else if plan.total_reserved != expected {
+            return Err(CommerceServiceError::invalid_state(
+                "token bank hold lot reservations do not cover the frozen hold amount",
+            ));
+        } else {
+            Some(plan)
+        }
+    } else {
+        None
+    };
+    let returned = token_bank_plan
+        .as_ref()
+        .map(|plan| i128::from(plan.returned))
+        .unwrap_or(hold_amount);
     update_account_balances(
         tx,
         &account,
-        &format_amount_minor(available + hold_amount),
+        &format_amount_minor(available + returned),
         &format_amount_minor(frozen - hold_amount),
         now,
     )
@@ -1213,6 +1346,9 @@ async fn expire_one_expired_hold_postgres(
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to expire account hold", error))?;
+    if let Some(plan) = token_bank_plan.as_ref() {
+        apply_token_bank_reservation_plan(tx, tenant_id, now, plan).await?;
+    }
     Ok(())
 }
 
@@ -1646,7 +1782,7 @@ async fn insert_transfer_ledger(
              asset_code, currency_code, ledger_type, entry_type, direction, amount,
              balance_before, balance_after, business_type, business_no, request_no,
              idempotency_key, trace_id, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'AVAILABLE', $11::bigint, $12::bigint, $13::bigint, $14::bigint, $15, $16, $17, $18, $19, $20, $21::timestamptz)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'AVAILABLE', $11, $12, $13::bigint, $14::bigint, $15::bigint, $16, $17, $18, $19, $20, $21::timestamptz)
         "#,
     )
     .bind(ledger_id)
@@ -1660,7 +1796,7 @@ async fn insert_transfer_ledger(
     .bind(asset_code_from_type(&account.asset_type))
     .bind(&account.currency_code)
     .bind(entry_type)
-    .bind(direction.as_str())
+    .bind(entry_type)
     .bind(format_amount_minor(amount))
     .bind(&balance_before)
     .bind(&balance_after)
@@ -1727,7 +1863,7 @@ async fn load_account_for_hold(
     let trimmed = account_id.trim();
     if !trimmed.is_empty() {
         let account_id = parse_subject_i64("account_id", trimmed)?;
-        let account = load_account_by_internal_id(tx, tenant_id, account_id).await?;
+        let account = load_account_by_internal_id_for_update(tx, tenant_id, account_id).await?;
         validate_account_owner_scope(
             account.organization_id,
             account.owner_id,
@@ -1766,6 +1902,7 @@ async fn load_account_by_owner_asset(
         FROM acct_account
         WHERE tenant_id = $1 AND organization_id = $2 AND owner_type = $3 AND owner_id = $4 AND asset_code = $5 AND account_purpose = $6
         LIMIT 1
+        FOR UPDATE
         "#,
     )
     .bind(tenant_id)
@@ -1844,6 +1981,30 @@ async fn load_account_by_internal_id(
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load account", error))?
+    .ok_or_else(|| CommerceServiceError::not_found("account was not found"))?;
+    map_stored_account(&row)
+}
+
+async fn load_account_by_internal_id_for_update(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    account_id: i64,
+) -> Result<StoredAccount, CommerceServiceError> {
+    let row = sqlx::query(
+        r#"
+        SELECT id, uuid, tenant_id, organization_id, owner_type, owner_id, asset_code, currency_code,
+               available_amount, frozen_amount, pending_amount, status, version
+        FROM acct_account
+        WHERE tenant_id = $1 AND id = $2
+        LIMIT 1
+        FOR UPDATE
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(account_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to lock account", error))?
     .ok_or_else(|| CommerceServiceError::not_found("account was not found"))?;
     map_stored_account(&row)
 }
@@ -2035,7 +2196,7 @@ async fn try_replay_hold_mutation(
     // `response_snapshot` is NULL until the completing transaction writes it.
     // A concurrent caller can observe the row as `COMPLETED` from a snapshot
     // taken before that write commits, so an absent snapshot means the request
-    // is still in flight from this caller's point of view — not that the stored
+    // is still in flight from this caller's point of view —not that the stored
     // replay value is corrupt. Report the same retryable `locked` signal the
     // `LOCKED` status produces instead of failing the request outright.
     let Some(snapshot_json) = optional_string_cell(&row, "response_snapshot") else {
@@ -2157,7 +2318,7 @@ async fn load_transfer_ledger_by_journal(
     .bind(tenant_id)
     .bind(journal_id)
     .bind(account_id)
-    .bind(direction.as_str())
+    .bind(direction.as_str().to_ascii_uppercase())
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load transfer ledger replay", error))?
@@ -2264,7 +2425,7 @@ async fn load_idempotency_scoped(
 ) -> Result<Option<sqlx::postgres::PgRow>, CommerceServiceError> {
     sqlx::query(
         r#"
-        SELECT request_hash, status, response_snapshot
+        SELECT request_hash, status, response_snapshot::text AS response_snapshot
         FROM acct_idempotency_record
         WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
         LIMIT 1

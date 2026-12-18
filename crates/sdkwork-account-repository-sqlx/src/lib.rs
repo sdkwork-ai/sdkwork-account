@@ -3,6 +3,7 @@ pub mod postgres_billing;
 pub mod postgres_billing_policy;
 mod postgres_hold;
 mod postgres_points_ops;
+mod postgres_token_bank_lots;
 pub mod store;
 
 pub use postgres_account::PostgresCommerceAccountStore;

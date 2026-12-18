@@ -907,3 +907,118 @@ CREATE INDEX IF NOT EXISTS idx_acct_ledger_fulfillment_fence_event_credit
         (tenant_id, compensates_idempotency_key, created_at DESC);
 
 COMMIT;
+
+
+-- acct_token_bank_lot subledger (from 0004_acct_token_bank_lots.up.sql)
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS acct_token_bank_lot (
+    id BIGINT PRIMARY KEY,
+    uuid VARCHAR(64) NOT NULL,
+    tenant_id BIGINT NOT NULL,
+    organization_id BIGINT NOT NULL DEFAULT 0,
+    account_id BIGINT NOT NULL,
+    owner_type VARCHAR(32) NOT NULL,
+    owner_id BIGINT NOT NULL,
+    granted_amount BIGINT NOT NULL,
+    remaining_amount BIGINT NOT NULL,
+    reserved_amount BIGINT NOT NULL DEFAULT 0,
+    source_type VARCHAR(64) NOT NULL,
+    source_id VARCHAR(200) NOT NULL,
+    expires_at TIMESTAMPTZ,
+    status INTEGER NOT NULL DEFAULT 1,
+    cap_eligible BOOLEAN NOT NULL DEFAULT FALSE,
+    cap_target_remaining BIGINT,
+    original_ledger_id BIGINT,
+    provenance_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    version BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_acct_token_bank_lot_uuid UNIQUE (uuid),
+    CONSTRAINT uk_acct_token_bank_lot_source UNIQUE
+        (tenant_id, organization_id, account_id, source_type, source_id),
+    CONSTRAINT ck_acct_token_bank_lot_scope CHECK
+        (tenant_id > 0 AND organization_id >= 0 AND account_id > 0 AND owner_id > 0),
+    CONSTRAINT ck_acct_token_bank_lot_amounts CHECK
+        (granted_amount > 0 AND remaining_amount >= 0 AND reserved_amount >= 0
+         AND remaining_amount + reserved_amount <= granted_amount),
+    CONSTRAINT ck_acct_token_bank_lot_status CHECK (status IN (1, 2, 3)),
+    CONSTRAINT ck_acct_token_bank_lot_cap_target CHECK
+        (cap_target_remaining IS NULL OR (cap_eligible AND cap_target_remaining >= 0)),
+    CONSTRAINT ck_acct_token_bank_lot_source CHECK
+        (length(btrim(source_type)) > 0 AND length(btrim(source_id)) > 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_draw
+    ON acct_token_bank_lot
+        (tenant_id, account_id, status, expires_at ASC NULLS LAST, created_at ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_source
+    ON acct_token_bank_lot (tenant_id, source_type, source_id);
+CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_expiry
+    ON acct_token_bank_lot (tenant_id, expires_at)
+    WHERE remaining_amount > 0;
+
+CREATE TABLE IF NOT EXISTS acct_token_bank_lot_posting (
+    id BIGINT PRIMARY KEY,
+    uuid VARCHAR(64) NOT NULL,
+    tenant_id BIGINT NOT NULL,
+    organization_id BIGINT NOT NULL DEFAULT 0,
+    account_id BIGINT NOT NULL,
+    lot_id BIGINT NOT NULL,
+    ledger_id BIGINT,
+    ledger_uuid VARCHAR(64),
+    posting_ref VARCHAR(200) NOT NULL,
+    posting_kind VARCHAR(32) NOT NULL,
+    amount BIGINT NOT NULL,
+    source_type VARCHAR(64) NOT NULL,
+    source_id VARCHAR(200) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_acct_token_bank_lot_posting_uuid UNIQUE (uuid),
+    CONSTRAINT uk_acct_token_bank_lot_posting_ref UNIQUE (tenant_id, posting_ref),
+    CONSTRAINT ck_acct_token_bank_lot_posting_scope CHECK
+        (tenant_id > 0 AND organization_id >= 0 AND account_id > 0 AND lot_id > 0),
+    CONSTRAINT ck_acct_token_bank_lot_posting_amount CHECK (amount > 0),
+    CONSTRAINT ck_acct_token_bank_lot_posting_kind CHECK
+        (posting_kind IN ('grant', 'opening_balance', 'debit', 'expire', 'cap_forfeit')),
+    CONSTRAINT ck_acct_token_bank_lot_posting_ledger CHECK
+        (posting_kind = 'opening_balance' OR ledger_id IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_posting_lot
+    ON acct_token_bank_lot_posting (tenant_id, lot_id, created_at ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_posting_ledger
+    ON acct_token_bank_lot_posting (tenant_id, ledger_id);
+
+CREATE TABLE IF NOT EXISTS acct_token_bank_lot_reservation (
+    id BIGINT PRIMARY KEY,
+    uuid VARCHAR(64) NOT NULL,
+    tenant_id BIGINT NOT NULL,
+    organization_id BIGINT NOT NULL DEFAULT 0,
+    account_id BIGINT NOT NULL,
+    lot_id BIGINT NOT NULL,
+    hold_id BIGINT NOT NULL,
+    hold_uuid VARCHAR(64) NOT NULL,
+    reserved_amount BIGINT NOT NULL,
+    captured_amount BIGINT NOT NULL DEFAULT 0,
+    released_amount BIGINT NOT NULL DEFAULT 0,
+    forfeited_amount BIGINT NOT NULL DEFAULT 0,
+    status INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_acct_token_bank_lot_reservation_uuid UNIQUE (uuid),
+    CONSTRAINT uk_acct_token_bank_lot_reservation_hold_lot UNIQUE (tenant_id, hold_id, lot_id),
+    CONSTRAINT ck_acct_token_bank_lot_reservation_scope CHECK
+        (tenant_id > 0 AND organization_id >= 0 AND account_id > 0 AND lot_id > 0),
+    CONSTRAINT ck_acct_token_bank_lot_reservation_amounts CHECK
+        (reserved_amount > 0 AND captured_amount >= 0 AND released_amount >= 0
+         AND forfeited_amount >= 0
+         AND captured_amount + released_amount + forfeited_amount <= reserved_amount),
+    CONSTRAINT ck_acct_token_bank_lot_reservation_status CHECK (status IN (1, 2, 3, 4))
+);
+
+CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_reservation_hold
+    ON acct_token_bank_lot_reservation (tenant_id, hold_id, status);
+CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_reservation_lot
+    ON acct_token_bank_lot_reservation (tenant_id, lot_id, status);
+
+COMMIT;

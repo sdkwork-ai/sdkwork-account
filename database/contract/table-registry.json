@@ -1,4 +1,6 @@
 {
+  "schemaVersion": 1,
+  "kind": "sdkwork.database.table-registry",
   "tables": [
     {
       "table_name": "acct_account",
@@ -89,8 +91,42 @@
       "owner": "sdkwork-account",
       "compliance_level": "L2",
       "lifecycle_status": "active"
+    },
+    {
+      "table_name": "acct_ledger_fulfillment_fence",
+      "owner": "sdkwork-account",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "acct_ledger_fulfillment_fence_event",
+      "owner": "sdkwork-account",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "acct_billing_policy",
+      "owner": "sdkwork-account",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "acct_token_bank_lot",
+      "owner": "sdkwork-account",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "acct_token_bank_lot_posting",
+      "owner": "sdkwork-account",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "acct_token_bank_lot_reservation",
+      "owner": "sdkwork-account",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
     }
-  ],
-  "schemaVersion": 1,
-  "kind": "sdkwork.database.table-registry"
+  ]
 }

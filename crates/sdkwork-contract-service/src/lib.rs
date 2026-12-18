@@ -942,6 +942,8 @@ impl CommerceLedgerBusinessType {
     pub const TOKEN_BANK_SERVICE_INCOME: &str = "token_bank_service_income";
     pub const TOKEN_BANK_BURN: &str = "token_bank_burn";
     pub const TOKEN_BANK_REVERSAL: &str = "token_bank_reversal";
+    pub const TOKEN_BANK_LOT_EXPIRE: &str = "token_bank_expire";
+    pub const TOKEN_BANK_LOT_CAP_FORFEIT: &str = "token_bank_cap_forfeit";
     pub const JOIN_FEE_COMMISSION: &str = "join_fee_commission";
     pub const COMMISSION_EARN: &str = "commission_earn";
     pub const COMMISSION_WITHDRAW_HOLD: &str = "commission_withdraw_hold";

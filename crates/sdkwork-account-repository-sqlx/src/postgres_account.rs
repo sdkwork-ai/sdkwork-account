@@ -14,6 +14,9 @@ use sdkwork_contract_service::{
 use sdkwork_utils_rust::{sha256_hash, LIST_TOTAL_SQL_COLUMN};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction};
 
+use crate::postgres_token_bank_lots::{
+    consume_token_bank_lots_for_ledger, credit_token_bank_lot, TokenBankLotCreditInput,
+};
 use crate::store::{
     account_guard::{ensure_points_lot_debit_complete, require_positive_amount},
     account_status_label, account_summary, asset_code_from_type, asset_type_from_code, balance,
@@ -522,6 +525,10 @@ fn compensation_append_command(
         account_purpose: None,
         fencing_key: None,
         fence_resource_id: None,
+        token_bank_source_type: None,
+        token_bank_source_id: None,
+        token_bank_posting_ref: None,
+        token_bank_cap_eligible: false,
     })
 }
 
@@ -1307,6 +1314,73 @@ impl PostgresCommerceAccountStore {
             .await?;
         }
 
+        let token_bank_lot_source = if command.asset_type == CommerceAccountAssetType::TokenBank {
+            match command.direction {
+                CommerceLedgerDirection::Credit => {
+                    let source_type = command.token_bank_source_type.clone();
+                    let source_id = command.token_bank_source_id.clone();
+                    let posting_ref = command.token_bank_posting_ref.clone();
+                    if source_type.is_some() != source_id.is_some()
+                        || source_type.is_some() != posting_ref.is_some()
+                    {
+                        return Err(CommerceServiceError::validation(
+                            "token_bank source_type, source_id and posting_ref must be provided together",
+                        ));
+                    }
+                    if command.token_bank_cap_eligible && source_type.is_none() {
+                        return Err(CommerceServiceError::validation(
+                            "token_bank cap eligibility requires an explicit lot source",
+                        ));
+                    }
+                    if let Some(posting_ref) = posting_ref.as_deref() {
+                        let existing: Option<i64> = sqlx::query_scalar(
+                            "SELECT id FROM acct_token_bank_lot_posting WHERE tenant_id = $1 AND posting_ref = $2 LIMIT 1",
+                        )
+                        .bind(tenant_id)
+                        .bind(posting_ref)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .map_err(|error| {
+                            store_error("failed to check token bank lot posting reference", error)
+                        })?;
+                        if existing.is_some() {
+                            return Err(CommerceServiceError::conflict(
+                                "token bank lot posting_ref has already been applied",
+                            ));
+                        }
+                    }
+                    Some((
+                        source_type.unwrap_or_else(|| command.business_type.clone()),
+                        source_id.unwrap_or_else(|| command.idempotency_key.clone()),
+                        posting_ref.unwrap_or_else(|| command.idempotency_key.clone()),
+                    ))
+                }
+                CommerceLedgerDirection::Debit => {
+                    if command.token_bank_source_type.is_some()
+                        || command.token_bank_source_id.is_some()
+                        || command.token_bank_posting_ref.is_some()
+                        || command.token_bank_cap_eligible
+                    {
+                        return Err(CommerceServiceError::validation(
+                            "token_bank lot source is only valid for Token Bank credit",
+                        ));
+                    }
+                    None
+                }
+            }
+        } else {
+            if command.token_bank_source_type.is_some()
+                || command.token_bank_source_id.is_some()
+                || command.token_bank_posting_ref.is_some()
+                || command.token_bank_cap_eligible
+            {
+                return Err(CommerceServiceError::validation(
+                    "token_bank lot source is only valid for Token Bank credit",
+                ));
+            }
+            None
+        };
+
         let mut account = load_or_create_account_for_append(
             tx,
             &command,
@@ -1458,6 +1532,54 @@ impl PostgresCommerceAccountStore {
         .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to insert journal line", error))?;
+
+        if command.asset_type == CommerceAccountAssetType::TokenBank {
+            let lot_amount = i64::try_from(amount).map_err(|_| {
+                CommerceServiceError::validation("token bank amount exceeds supported lot range")
+            })?;
+            match command.direction {
+                CommerceLedgerDirection::Credit => {
+                    let (source_type, source_id, posting_ref) =
+                        token_bank_lot_source.as_ref().ok_or_else(|| {
+                            CommerceServiceError::storage(
+                                "token bank credit lost its lot source identity",
+                            )
+                        })?;
+                    credit_token_bank_lot(
+                        tx,
+                        TokenBankLotCreditInput {
+                            tenant_id,
+                            organization_id,
+                            account_id: account.id,
+                            owner_type: &account.owner_type,
+                            owner_id: account.owner_id,
+                            amount: lot_amount,
+                            source_type,
+                            source_id,
+                            posting_ref,
+                            expires_at: command.expires_at.as_deref(),
+                            cap_eligible: command.token_bank_cap_eligible,
+                            ledger_id,
+                            ledger_uuid: &ledger_uuid,
+                            now: &now,
+                        },
+                    )
+                    .await?;
+                }
+                CommerceLedgerDirection::Debit => {
+                    consume_token_bank_lots_for_ledger(
+                        tx,
+                        tenant_id,
+                        account.id,
+                        lot_amount,
+                        ledger_id,
+                        &ledger_uuid,
+                        &now,
+                    )
+                    .await?;
+                }
+            }
+        }
 
         if command.asset_type == CommerceAccountAssetType::Points {
             let lot_amount = i64::try_from(amount).map_err(|_| {
@@ -1948,6 +2070,7 @@ async fn load_account_by_id(
         FROM acct_account
         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND owner_id = $4
         LIMIT 1
+        FOR UPDATE
         "#,
     )
     .bind(account_id)
@@ -1983,6 +2106,7 @@ async fn load_account_by_owner_asset(
           AND account_purpose = $7
         ORDER BY updated_at DESC, id DESC
         LIMIT 1
+        FOR UPDATE
         "#,
     )
     .bind(tenant_id)

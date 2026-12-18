@@ -46,7 +46,7 @@ Rules:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `cash` | ISO fiat code | Fiat account balance | Cash account | Product-policy dependent | No default expiry | Refunds, settlement, manual adjustment | Withdrawal, payment, reversal |
 | `points` | `POINT` | Traditional points and rewards | Points account | No | Yes, through points lots | Rewards, promotions, compensation | Redemption, expiry, reversal |
-| `token_bank` | `TOKEN_BANK` | AI consumption and income account | Token Bank | No direct fiat withdrawal by default | Optional policy, not lot-based by default | Fiat exchange, grants, org allocation, service income | AI holds, AI settlement, transfers, burn, reversal |
+| `token_bank` | `TOKEN_BANK` | AI consumption and income account | Token Bank | No direct fiat withdrawal by default | Optional expiry through account-owned Token Bank lots | Fiat exchange, grants, org allocation, service income | AI holds, AI settlement, transfers, burn, reversal |
 
 Rules:
 
@@ -119,6 +119,9 @@ Required Token Bank tables:
 | `acct_token_bank_exchange_snapshot` | Must store immutable purchase fulfillment snapshots. |
 | `acct_token_bank_settlement_snapshot` | Must store immutable AI spending and service income settlement evidence. |
 | `acct_billing_history` | Must project Token Bank income, spending, hold, release, purchase, transfer, and reversal history. |
+| `acct_token_bank_lot` | Must store the account-owned spendable composition: granted/remaining/reserved, source, expiry, cap eligibility, status, original ledger reference and timestamps. |
+| `acct_token_bank_lot_posting` | Must store unique per-tenant grant/debit/expire/cap postings with the ledger reference and posting timestamps. |
+| `acct_token_bank_lot_reservation` | Must store hold-to-lot reservations and their captured/released/forfeited terminal amounts. |
 
 Database constraints:
 
@@ -126,6 +129,9 @@ Database constraints:
 - `token_bank` account rows must use `currency_code = TOKEN_BANK`.
 - Account balances and movement amounts must be non-negative integer values.
 - Ledger rows must be append-only; reversals must append new rows and reference `reversed_ledger_id`.
+- Token Bank aggregate `available_amount` must equal the sum of lot `remaining_amount`, and aggregate `frozen_amount` the sum of lot `reserved_amount`. Lots are the composition of the aggregate, never a second spendable balance.
+- A hold reserves lots in earliest-expiry-first order (`expires_at NULLS LAST`, then creation/id). A lot whose `expires_at` has passed cannot fund a new hold, but a reservation made before expiry may still settle. Release or cancellation after lot expiry forfeits the reserved amount instead of returning it to available.
+- Expiry removes only unreserved `remaining_amount` of a lot and writes ledger evidence; a source-scoped cap must lower only the unused remaining amount of `cap_eligible` lots for the specified `(source_type, source_id)`. Paid top-up and opening-balance lots are never cap-eligible.
 - Exchange snapshots and settlement snapshots are immutable after creation.
 - Cross-capability references use ids or business numbers; account tables must not own order, payment, pricing, metering, or AI runtime tables.
 
@@ -184,6 +190,17 @@ Every mutation must:
 - Record trace id and actor context.
 - Emit outbox event when downstream consumers need notification.
 - Never update or delete historical ledger rows.
+
+### 8.1 Token Bank lot subledger
+
+Token Bank expiry and source caps are expressed as lots owned by the same wallet, not as a mutable second balance:
+
+- A Token Bank credit with a grant source and optional `expires_at` creates or increases one `(source_type, source_id)` lot atomically with the ledger entry and aggregate balance. Each individual grant has a unique `posting_ref`; reusing it must not double-credit.
+- `team_seat_credit` grants identify a membership seat-credit cycle with `source_id = {membership_subscription_id}:{cycle_key}`. Base and expansion grants for the same cycle share this pool and are cap-eligible.
+- A hold reserves lots in earliest-expiry-first order (`NULLS LAST`, creation/id tie-break). Settlement debits only the hold's reservations; capture of less than the hold returns or forfeits the difference. A reservation made before lot expiry may still settle.
+- Release or cancellation after lot expiry forfeits the reserved remainder instead of restoring available balance. Insufficient unreserved usable lots returns the typed `InsufficientBalance` error.
+- Expiry processing removes only the unreserved `remaining_amount` of expired lots and records journal, ledger, posting, and billing evidence. A source-scoped cap lowers only the unused remaining amount of cap-eligible lots for the exact source/cycle and persists the target on the lot; a pre-cap reservation is honored, but its later release is forfeited above that target. A new grant clears the old target so the expanded composition can be capped again. Outstanding reservations, used credits, paid top-up lots, and opening-balance lots are untouched.
+- Admission and hold checks read usable lots; the account row and lot rows are locked in that order so a background sweep or concurrent hold cannot leave the aggregate stale.
 
 ## 9. AI Consumption References
 

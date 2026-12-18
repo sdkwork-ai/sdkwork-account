@@ -7,17 +7,17 @@
 //! rollback come from the rows themselves.
 
 use sdkwork_account_service::{
-    authorize, AccountCapacity, AdmissionDecision, BillingAdmission, BillingAdmissionPort,
+    AccountCapacity, AdmissionDecision, BillingAdmission, BillingAdmissionPort,
     BillingAuthorizationQuery, BillingPolicyItem, BillingPolicyListQuery, BillingPolicyParams,
     BillingPolicyResolvePort, BillingPolicyResolveQuery, SetBillingPolicyStatusCommand,
-    StoreListPage, UpsertBillingPolicyCommand,
+    StoreListPage, UpsertBillingPolicyCommand, authorize,
 };
 use sdkwork_contract_service::CommerceServiceError;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use crate::store::{
-    finalize_list_page, format_i64, next_entity_id, next_entity_uuid, org_id_from_option,
-    parse_subject_i64, resolve_list_sql_paging, store_error, OWNER_TYPE_USER,
+    OWNER_TYPE_USER, finalize_list_page, format_i64, next_entity_id, next_entity_uuid,
+    org_id_from_option, parse_subject_i64, resolve_list_sql_paging, store_error,
 };
 
 /// Columns projected by every read, in the order [`billing_policy_row`] reads them.
@@ -77,7 +77,10 @@ impl PostgresBillingPolicyStore {
             SELECT {POLICY_COLUMNS}
             FROM acct_billing_policy
             WHERE tenant_id = $1
-              AND organization_id = $2
+              AND (
+                    organization_id = $2
+                    OR (organization_id = 0 AND scope_type IN (0, 1))
+                  )
               AND deleted_at IS NULL
               AND status = 1
               AND effective_from <= now()
@@ -553,6 +556,16 @@ impl PostgresBillingPolicyStore {
             Some(account_id) => allowance_snapshot(&self.pool, tenant_id, account_id).await?,
             None => (0, 0),
         };
+        // Token Bank lots are the composition of the spendable aggregate. Use
+        // the live unreserved lots when the wallet has any so an expired,
+        // unswept lot cannot be admitted; wallets that predate the lot table
+        // and have no lot rows keep the legacy aggregate fallback.
+        let available_points = match account_id {
+            Some(account_id) => token_bank_usable_remaining(&self.pool, tenant_id, account_id)
+                .await?
+                .unwrap_or(available_points),
+            None => available_points,
+        };
         let capacity = AccountCapacity {
             available_points: available_points.max(0),
             frozen_points: frozen_points.max(0),
@@ -578,6 +591,41 @@ impl PostgresBillingPolicyStore {
             hold_points,
         })
     }
+}
+
+async fn token_bank_usable_remaining(
+    pool: &PgPool,
+    tenant_id: i64,
+    account_id: i64,
+) -> Result<Option<i64>, CommerceServiceError> {
+    let row = sqlx::query(
+        r#"
+        SELECT
+            COUNT(*) AS lot_count,
+            CAST(COALESCE(SUM(CASE
+                WHEN status = 1
+                 AND remaining_amount > 0
+                 AND (expires_at IS NULL OR expires_at > now())
+                THEN remaining_amount ELSE 0 END), 0) AS BIGINT) AS usable_remaining
+        FROM acct_token_bank_lot
+        WHERE tenant_id = $1 AND account_id = $2
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(account_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| store_error("failed to read the token bank lot snapshot", error))?;
+    let lot_count = row
+        .try_get::<i64, _>("lot_count")
+        .map_err(|error| store_error("token bank lot count", error))?;
+    if lot_count == 0 {
+        return Ok(None);
+    }
+    let usable = row
+        .try_get::<i64, _>("usable_remaining")
+        .map_err(|error| store_error("token bank usable remaining", error))?;
+    Ok(Some(usable.max(0)))
 }
 
 impl BillingAdmissionPort for PostgresBillingPolicyStore {

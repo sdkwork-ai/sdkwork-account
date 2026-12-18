@@ -166,6 +166,9 @@ Physical table names use the registered `acct_` prefix for account/accounting-ow
 | `acct_transfer` | Same-asset account transfer record. |
 | `acct_points_lot` | Points lot inventory and expiry. |
 | `acct_points_lot_allocation` | Points lot debit allocation audit. |
+| `acct_token_bank_lot` | Account-owned Token Bank lot inventory, expiry, and source cap pool. |
+| `acct_token_bank_lot_posting` | Unique Token Bank lot posting/grant reference audit linked to the ledger. |
+| `acct_token_bank_lot_reservation` | Hold-to-lot reservations with captured, released, and forfeited outcomes. |
 | `acct_token_bank_exchange_rate` | Published fiat-to-Token-Bank rate configuration. |
 | `acct_token_bank_exchange_quote` | Purchase quote generated from a rate. |
 | `acct_token_bank_exchange_snapshot` | Immutable exchange snapshot attached to purchase fulfillment and ledger entries. |

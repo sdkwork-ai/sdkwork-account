@@ -16,6 +16,8 @@ pub const OUTBOX_EVENT_TYPE_HOLD_RELEASED: &str = "account.hold_released";
 pub const OUTBOX_EVENT_TYPE_HOLD_EXPIRED: &str = "account.hold_expired";
 pub const OUTBOX_EVENT_TYPE_TRANSFER_COMPLETED: &str = "account.transfer_completed";
 pub const OUTBOX_EVENT_TYPE_POINTS_LOTS_EXPIRED: &str = "account.points_lots_expired";
+pub const OUTBOX_EVENT_TYPE_TOKEN_BANK_LOTS_CAPPED: &str = "account.token_bank_lots_capped";
+pub const OUTBOX_EVENT_TYPE_TOKEN_BANK_LOTS_EXPIRED: &str = "account.token_bank_lots_expired";
 pub const OUTBOX_EVENT_VERSION: i32 = 1;
 
 #[derive(Serialize)]

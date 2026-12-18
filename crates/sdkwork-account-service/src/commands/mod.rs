@@ -2,6 +2,9 @@ use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceMoney, CommerceServiceError,
 };
 
+mod token_bank_lot;
+pub use token_bank_lot::*;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppendLedgerEntryCommand {
     pub account_id: String,
@@ -26,6 +29,14 @@ pub struct AppendLedgerEntryCommand {
     pub fencing_key: Option<String>,
     /// Stable resource identity within the owner scope.
     pub fence_resource_id: Option<String>,
+    /// Explicit Token Bank lot source pool. When absent a legacy Token Bank
+    /// credit still gets its own non-expiring lot keyed by its idempotency key.
+    pub token_bank_source_type: Option<String>,
+    pub token_bank_source_id: Option<String>,
+    /// Unique business reference of this individual Token Bank lot posting.
+    pub token_bank_posting_ref: Option<String>,
+    /// Whether the source pool may later be capped by `CapTokenBankLotSourceCommand`.
+    pub token_bank_cap_eligible: bool,
 }
 
 impl AppendLedgerEntryCommand {
@@ -54,6 +65,34 @@ impl AppendLedgerEntryCommand {
     pub fn with_account_subject(mut self, owner_type: &str, account_purpose: &str) -> Self {
         self.owner_type = Some(owner_type.to_string());
         self.account_purpose = Some(account_purpose.to_string());
+        self
+    }
+
+    /// Places a Token Bank credit into an explicitly identified source pool.
+    /// Base and expansion grants for one cycle share `(source_type, source_id)`
+    /// and use distinct `posting_ref` values.
+    pub fn with_token_bank_lot_source(
+        mut self,
+        source_type: &str,
+        source_id: &str,
+        posting_ref: &str,
+    ) -> Result<Self, CommerceServiceError> {
+        if self.asset_type != CommerceAccountAssetType::TokenBank
+            || self.direction != CommerceLedgerDirection::Credit
+        {
+            return Err(CommerceServiceError::validation(
+                "token_bank lot source is only valid for Token Bank credit",
+            ));
+        }
+        self.token_bank_source_type = Some(required_bounded_text("source_type", source_type, 64)?);
+        self.token_bank_source_id = Some(required_bounded_text("source_id", source_id, 200)?);
+        self.token_bank_posting_ref = Some(required_bounded_text("posting_ref", posting_ref, 200)?);
+        Ok(self)
+    }
+
+    /// Allows the explicitly identified Token Bank source pool to be capped.
+    pub fn with_token_bank_lot_cap_eligible(mut self) -> Self {
+        self.token_bank_cap_eligible = true;
         self
     }
 }
@@ -384,6 +423,10 @@ impl AppendLedgerEntryCommand {
             account_purpose: None,
             fencing_key: None,
             fence_resource_id: None,
+            token_bank_source_type: None,
+            token_bank_source_id: None,
+            token_bank_posting_ref: None,
+            token_bank_cap_eligible: false,
         })
     }
 }

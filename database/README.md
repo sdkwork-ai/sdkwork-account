@@ -38,6 +38,9 @@ Floating-point account arithmetic is forbidden.
 - `acct_token_bank_exchange_quote`
 - `acct_token_bank_exchange_snapshot`
 - `acct_token_bank_settlement_snapshot`
+- `acct_token_bank_lot`
+- `acct_token_bank_lot_posting`
+- `acct_token_bank_lot_reservation`
 
 These tables support fiat exchange, immutable purchase evidence, AI spending, service income, burn routing, and reconciliation.
 

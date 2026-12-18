@@ -22,6 +22,12 @@ const accountOwnedTableNames = [
   "acct_idempotency_record",
   "acct_outbox_event",
   "acct_billing_history",
+  "acct_ledger_fulfillment_fence",
+  "acct_ledger_fulfillment_fence_event",
+  "acct_billing_policy",
+  "acct_token_bank_lot",
+  "acct_token_bank_lot_posting",
+  "acct_token_bank_lot_reservation",
 ];
 
 const retiredAccountOwnedTableNames = [

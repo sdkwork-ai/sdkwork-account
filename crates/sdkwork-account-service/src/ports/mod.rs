@@ -5,7 +5,9 @@ use crate::{
     AccountLedgerQuery, AccountSummary, AccountSummaryQuery, AppendLedgerEntryCommand,
     AppendLedgerEntryOutcome, BillingAuthorizationQuery, BillingHistoryItem,
     BillingHistoryListQuery, BillingPolicyItem, BillingPolicyResolveQuery,
-    CompensateLedgerFenceCommand, CompensateLedgerFenceOutcome, LedgerEntryDraft, StoreListPage,
+    CapTokenBankLotSourceCommand, CapTokenBankLotSourceOutcome, CompensateLedgerFenceCommand,
+    CompensateLedgerFenceOutcome, ExpireTokenBankLotsCommand, ExpireTokenBankLotsOutcome,
+    GrantTokenBankLotCommand, GrantTokenBankLotOutcome, LedgerEntryDraft, StoreListPage,
     WalletAccountItem, WalletAccountListQuery, WalletOperation, WalletOperationQuery,
     WalletOverview, WalletTransactionDetailQuery, WalletTransactionItem,
     WalletTransactionListQuery,
@@ -127,6 +129,43 @@ pub trait BillingPolicyResolvePort: Send + Sync + std::fmt::Debug {
 
 pub const BILLING_POLICY_RESOLVE_PORT: &str = "billing.policy.resolve";
 pub const BILLING_POLICY_STORE_PORT: &str = "billing.policy.store";
+
+pub type TokenBankLotGrantFuture<'a> = Pin<
+    Box<dyn Future<Output = Result<GrantTokenBankLotOutcome, CommerceServiceError>> + Send + 'a>,
+>;
+pub type TokenBankLotCapFuture<'a> = Pin<
+    Box<
+        dyn Future<Output = Result<CapTokenBankLotSourceOutcome, CommerceServiceError>> + Send + 'a,
+    >,
+>;
+pub type TokenBankLotExpireFuture<'a> = Pin<
+    Box<dyn Future<Output = Result<ExpireTokenBankLotsOutcome, CommerceServiceError>> + Send + 'a>,
+>;
+
+/// Async Token Bank lot boundary for other modules (for example membership
+/// issuing seat credits and capping a subscription cycle). The repository owns
+/// the connection and transaction; callers only issue typed commands.
+pub trait AccountTokenBankLotPort: Send + Sync + std::fmt::Debug {
+    fn grant_token_bank_lot<'a>(
+        &'a self,
+        command: GrantTokenBankLotCommand,
+        request_hash: CommerceRequestHash,
+    ) -> TokenBankLotGrantFuture<'a>;
+
+    fn cap_token_bank_lot_source<'a>(
+        &'a self,
+        command: CapTokenBankLotSourceCommand,
+        request_hash: CommerceRequestHash,
+    ) -> TokenBankLotCapFuture<'a>;
+
+    fn expire_token_bank_lots<'a>(
+        &'a self,
+        command: ExpireTokenBankLotsCommand,
+        request_hash: CommerceRequestHash,
+    ) -> TokenBankLotExpireFuture<'a>;
+}
+
+pub const ACCOUNT_TOKEN_BANK_LOT_PORT: &str = "account.token_bank.lot";
 
 /// Async admission boundary.
 ///

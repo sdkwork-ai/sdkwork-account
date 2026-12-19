@@ -44,8 +44,10 @@ impl AccountServiceHost {
         self.database.pool().close().await;
     }
 
-    /// Account-owned periodic sweep of every due Token Bank lot. Personal and
-    /// other non-team wallets are accounted for here, not by the membership
+    /// Account-owned periodic sweep of every due Token Bank lot. The worker
+    /// enumerates the verified tenant ids explicitly and runs the tenant-bound
+    /// sweep once per tenant; it never uses a nullable tenant filter. Personal
+    /// and other non-team wallets are accounted for here, not by the membership
     /// service's team-credit worker. The sweep is idempotent: it expires only
     /// the still-active due remainder and updates the wallet aggregate plus the
     /// ledger through the existing account expiry path.
@@ -67,23 +69,45 @@ impl AccountServiceHost {
             tokio::spawn(async move {
                 let store = PostgresCommerceAccountStore::new(pool);
                 loop {
-                    match store
-                        .sweep_expired_token_bank_lots(SweepExpiredTokenBankLotsCommand::default())
-                        .await
-                    {
-                        Ok(outcome) if outcome.expired_lot_count > 0 => {
-                            tracing::info!(
-                                tenant_groups = outcome.tenant_groups_checked,
-                                expired_lot_count = outcome.expired_lot_count,
-                                expired_amount_total = %outcome.expired_amount_total,
-                                "account token bank lot expiry sweep completed"
-                            );
+                    match store.list_tenants_with_due_token_bank_lots().await {
+                        Ok(tenants) => {
+                            let mut tenant_groups_checked = 0i64;
+                            let mut expired_lot_count = 0i64;
+                            let mut expired_amount_total = 0i128;
+                            for tenant in tenants {
+                                let command = SweepExpiredTokenBankLotsCommand {
+                                    tenant_id: tenant.clone(),
+                                    owner_user_id: None,
+                                };
+                                match store.sweep_expired_token_bank_lots(command).await {
+                                    Ok(outcome) => {
+                                        tenant_groups_checked += outcome.tenant_groups_checked;
+                                        expired_lot_count += outcome.expired_lot_count;
+                                        expired_amount_total +=
+                                            outcome.expired_amount_total.parse::<i128>().unwrap_or(0);
+                                    }
+                                    Err(error) => {
+                                        tracing::warn!(
+                                            tenant_id = %tenant,
+                                            error_code = error.code(),
+                                            "account token bank lot expiry sweep failed for tenant"
+                                        );
+                                    }
+                                }
+                            }
+                            if expired_lot_count > 0 {
+                                tracing::info!(
+                                    tenant_groups = tenant_groups_checked,
+                                    expired_lot_count,
+                                    expired_amount_total = %expired_amount_total,
+                                    "account token bank lot expiry sweep completed"
+                                );
+                            }
                         }
-                        Ok(_) => {}
                         Err(error) => {
                             tracing::warn!(
                                 error_code = error.code(),
-                                "account token bank lot expiry sweep failed"
+                                "account token bank lot expiry tenant enumeration failed"
                             );
                         }
                     }

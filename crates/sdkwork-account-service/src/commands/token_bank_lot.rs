@@ -184,13 +184,27 @@ impl ExpireTokenBankLotsCommand {
     }
 }
 
-/// Account-owned periodic sweep over every due Token Bank lot. Both filters
-/// are optional; omitting them sweeps every tenant and wallet, including
-/// personal user wallets that the membership service does not own.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// Account-owned periodic sweep over one verified tenant's due Token Bank
+/// lots. The tenant is mandatory; only the wallet-owner filter is optional.
+/// A platform worker enumerates tenant ids explicitly and calls this
+/// tenant-scoped operation once per tenant, including personal user wallets
+/// that the membership service does not own.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SweepExpiredTokenBankLotsCommand {
-    pub tenant_id: Option<String>,
+    pub tenant_id: String,
     pub owner_user_id: Option<String>,
+}
+
+impl SweepExpiredTokenBankLotsCommand {
+    pub fn new(
+        tenant_id: &str,
+        owner_user_id: Option<&str>,
+    ) -> Result<Self, CommerceServiceError> {
+        Ok(Self {
+            tenant_id: required_text("tenant_id", tenant_id)?,
+            owner_user_id: optional_text(owner_user_id),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -256,5 +270,14 @@ mod tests {
         .expect("zero cap target");
         assert_eq!("0", zero.target_remaining_amount.as_str());
         assert!(CommerceMoney::new("-1").is_err());
+    }
+
+    #[test]
+    fn sweep_command_requires_a_verified_tenant() {
+        assert!(SweepExpiredTokenBankLotsCommand::new("   ", None).is_err());
+        let command = SweepExpiredTokenBankLotsCommand::new("100001", Some("3001"))
+            .expect("tenant-scoped sweep command");
+        assert_eq!("100001", command.tenant_id);
+        assert_eq!(Some("3001".to_owned()), command.owner_user_id);
     }
 }

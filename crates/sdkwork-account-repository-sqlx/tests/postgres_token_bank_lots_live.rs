@@ -1742,11 +1742,21 @@ async fn account_owned_sweep_expires_due_personal_and_team_lots_once() {
     .execute(&pool)
     .await
     .expect("make both lots due");
+    assert_eq!(
+        vec![TENANT.to_string()],
+        store
+            .list_tenants_with_due_token_bank_lots()
+            .await
+            .expect("enumerate verified tenants with due lots")
+    );
     assert_eq!((500, 0), account_balances(&pool, personal_account).await);
     assert_eq!((200, 0), account_balances(&pool, team_account).await);
 
     let swept = store
-        .sweep_expired_token_bank_lots(SweepExpiredTokenBankLotsCommand::default())
+        .sweep_expired_token_bank_lots(SweepExpiredTokenBankLotsCommand {
+            tenant_id: TENANT.to_string(),
+            owner_user_id: None,
+        })
         .await
         .expect("account-owned due-lot sweep");
     assert_eq!(2, swept.expired_lot_count);
@@ -1770,12 +1780,20 @@ async fn account_owned_sweep_expires_due_personal_and_team_lots_once() {
     assert_eq!(2, ledger_count);
 
     let replay = store
-        .sweep_expired_token_bank_lots(SweepExpiredTokenBankLotsCommand::default())
+        .sweep_expired_token_bank_lots(SweepExpiredTokenBankLotsCommand {
+            tenant_id: TENANT.to_string(),
+            owner_user_id: None,
+        })
         .await
         .expect("second due-lot sweep");
     assert_eq!(0, replay.expired_lot_count);
     assert_eq!("0", replay.expired_amount_total);
     assert_eq!(0, replay.tenant_groups_checked);
+    assert!(store
+        .list_tenants_with_due_token_bank_lots()
+        .await
+        .expect("enumerate tenants after the sweep")
+        .is_empty());
     let ledger_after: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM acct_ledger_entry
          WHERE tenant_id = $1 AND business_type = 'token_bank_expire'",

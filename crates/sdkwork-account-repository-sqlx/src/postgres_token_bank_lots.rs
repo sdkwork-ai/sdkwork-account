@@ -1696,9 +1696,40 @@ impl PostgresCommerceAccountStore {
         Ok(outcome)
     }
 
-    /// Expires every due active lot, across tenants and wallet owner types, via
-    /// the account-owned idempotent expiry path. Optional tenant/owner filters
-    /// narrow the scope. Each (tenant, organization) group uses a fresh
+    /// Lists the verified tenant ids that currently own at least one due active
+    /// Token Bank lot. This is the platform worker's explicit tenant iterator;
+    /// it returns only tenant identifiers and never scoped wallet data. Each
+    /// returned tenant is then swept through the tenant-bound
+    /// [`Self::sweep_expired_token_bank_lots`] operation.
+    pub async fn list_tenants_with_due_token_bank_lots(
+        &self,
+    ) -> Result<Vec<String>, CommerceServiceError> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query_scalar(
+            r#"
+            SELECT DISTINCT CAST(account.tenant_id AS TEXT) AS tenant_id
+            FROM acct_token_bank_lot lot
+            INNER JOIN acct_account account
+                ON account.id = lot.account_id
+               AND account.tenant_id = lot.tenant_id
+            WHERE lot.status = $1
+              AND lot.remaining_amount > 0
+              AND lot.expires_at IS NOT NULL
+              AND lot.expires_at <= CAST($2 AS TIMESTAMPTZ)
+            ORDER BY 1
+            "#,
+        )
+        .bind(TOKEN_BANK_LOT_STATUS_ACTIVE)
+        .bind(&now)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to list due token bank lot tenants", error))
+    }
+
+    /// Expires every due active lot in one verified tenant and whichever wallet
+    /// owner types that tenant has, via the account-owned idempotent expiry
+    /// path. The tenant predicate is mandatory; only the wallet-owner filter is
+    /// optional. Each (tenant, organization) group uses a fresh
     /// deterministic-prefixed request key (the sweep itself has no caller
     /// idempotency key), so a later sweep sees only newly due lots and never
     /// expires the same allowance twice.
@@ -1706,13 +1737,12 @@ impl PostgresCommerceAccountStore {
         &self,
         command: SweepExpiredTokenBankLotsCommand,
     ) -> Result<SweepExpiredTokenBankLotsOutcome, CommerceServiceError> {
-        let tenant_filter = command
-            .tenant_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| parse_subject_i64("tenant_id", value))
-            .transpose()?;
+        let tenant_id = parse_subject_i64("tenant_id", &command.tenant_id)?;
+        if tenant_id <= 0 {
+            return Err(CommerceServiceError::validation(
+                "token bank lot sweep requires a positive tenant_id",
+            ));
+        }
         let owner_filter = command
             .owner_user_id
             .as_deref()
@@ -1731,16 +1761,17 @@ impl PostgresCommerceAccountStore {
                 ON account.id = lot.account_id
                AND account.tenant_id = lot.tenant_id
             WHERE lot.status = $1
+              AND lot.tenant_id = $2
+              AND account.tenant_id = $2
               AND lot.remaining_amount > 0
               AND lot.expires_at IS NOT NULL
               AND lot.expires_at <= CAST($4 AS TIMESTAMPTZ)
-              AND ($2::BIGINT IS NULL OR account.tenant_id = $2)
               AND ($3::BIGINT IS NULL OR account.owner_id = $3)
             ORDER BY account.tenant_id, account.organization_id
             "#,
         )
         .bind(TOKEN_BANK_LOT_STATUS_ACTIVE)
-        .bind(tenant_filter)
+        .bind(tenant_id)
         .bind(owner_filter)
         .bind(&now)
         .fetch_all(&self.pool)
@@ -1749,7 +1780,7 @@ impl PostgresCommerceAccountStore {
         let mut expired_lot_count = 0i64;
         let mut expired_total = 0i128;
         for row in &groups {
-            let tenant = integer_cell(row, "tenant_id").to_string();
+            let tenant = tenant_id.to_string();
             let organization = integer_cell(row, "organization_id").to_string();
             let sweep_key = format!(
                 "acct-tbk-sweep:{}:{}:{}",

@@ -644,7 +644,7 @@ impl PostgresBillingPolicyStore {
         query: &TeamServiceAvailabilityQuery,
     ) -> Result<TeamServiceAvailability, CommerceServiceError> {
         let tenant_id = parse_subject_i64("tenant_id", &query.tenant_id)?;
-        let organization_id = parse_subject_i64("organization_id", &query.organization_id)?;
+        let organization_id = org_id_from_option(Some(&query.organization_id))?;
         if organization_id <= 0 {
             return Err(CommerceServiceError::validation(
                 "team service availability requires a positive organization_id",

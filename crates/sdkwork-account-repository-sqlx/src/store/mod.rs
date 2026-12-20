@@ -75,10 +75,19 @@ pub fn parse_subject_i64(field_name: &str, value: &str) -> Result<i64, CommerceS
 }
 
 pub fn org_id_from_option(value: Option<&str>) -> Result<i64, CommerceServiceError> {
-    match value.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => parse_subject_i64("organization_id", value),
-        None => Ok(0),
-    }
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(0);
+    };
+    // Account organization scope columns are numeric BIGINT. IAM principals
+    // and membership team rows carry the raw organization subject
+    // (`iamorg-<uuid>`), so project every accepted organization string through
+    // the canonical mapping instead of rejecting it as a non-integer. Numeric
+    // scopes (including the tenant sentinel `0`) pass through unchanged.
+    let mapped = sdkwork_utils_rust::organization_scope_id(Some(value))
+        .ok_or_else(|| CommerceServiceError::validation("organization_id is required"))?;
+    i64::try_from(mapped).map_err(|_| {
+        CommerceServiceError::validation("organization_id must be a valid int64")
+    })
 }
 
 pub fn asset_code_from_type(asset_type: &CommerceAccountAssetType) -> &'static str {
@@ -273,7 +282,7 @@ pub fn optional_org_string(value: i64) -> Option<String> {
 mod tests {
     use super::{
         asset_code_from_type, asset_type_from_code, currency_code_for_command,
-        default_currency_code, provision_currency_code,
+        default_currency_code, org_id_from_option, provision_currency_code,
     };
     use sdkwork_account_service::AppendLedgerEntryCommand;
     use sdkwork_contract_service::{
@@ -363,5 +372,17 @@ mod tests {
             currency_code_for_command(&command(CommerceAccountAssetType::Cash, Some("USD"))),
             "USD"
         );
+    }
+
+    #[test]
+    fn organization_scope_accepts_the_raw_iam_subject_with_canonical_projection() {
+        assert_eq!(
+            org_id_from_option(Some("iamorg-500e6f87-aca2-4731-b4e3-087f9ecb0249")).unwrap(),
+            2904049576270590581
+        );
+        assert_eq!(org_id_from_option(Some("200001")).unwrap(), 200001);
+        assert_eq!(org_id_from_option(Some("0")).unwrap(), 0);
+        assert_eq!(org_id_from_option(None).unwrap(), 0);
+        assert_eq!(org_id_from_option(Some("  ")).unwrap(), 0);
     }
 }

@@ -99,10 +99,14 @@ async fn fetch_billing_history(
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
     };
-    let list_query = match BillingHistoryListQuery::new(
+    let owner = match crate::account_router::app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
+    let mut list_query = match BillingHistoryListQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         params.history_type.as_deref(),
         params.status.as_deref(),
         params.page,
@@ -112,6 +116,7 @@ async fn fetch_billing_history(
         Ok(query) => query,
         Err(error) => return validation(Some(&ctx), error.message()),
     };
+    list_query.owner_type = owner.owner_type;
     let list_query_for_response = list_query.clone();
     let paging = OffsetListPageParams::parse(list_query.page, list_query.page_size);
     match state.store.list_billing_history(list_query).await {

@@ -696,14 +696,14 @@ impl PostgresCommerceAccountStore {
         &self,
         query: AccountSummaryQuery,
     ) -> Result<AccountSummary, CommerceServiceError> {
-        let accounts = self
-            .list_wallet_accounts(WalletAccountListQuery::new(
-                &query.tenant_id,
-                query.organization_id.as_deref(),
-                &query.owner_user_id,
-                None,
-            )?)
-            .await?;
+        let mut wallet_query = WalletAccountListQuery::new(
+            &query.tenant_id,
+            query.organization_id.as_deref(),
+            &query.owner_user_id,
+            None,
+        )?;
+        wallet_query.owner_type = query.owner_type.clone();
+        let accounts = self.list_wallet_accounts(wallet_query).await?;
 
         let mut cash_available = 0_i128;
         let mut cash_frozen = 0_i128;
@@ -774,6 +774,7 @@ impl PostgresCommerceAccountStore {
             tenant_id,
             organization_id,
             owner_id,
+            query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER),
         )
         .await?;
         stats.est_days_remaining = account_summary::estimate_days_remaining(
@@ -942,13 +943,15 @@ impl PostgresCommerceAccountStore {
             FROM acct_ledger_entry
             WHERE tenant_id = $1
               AND organization_id = $2
-              AND owner_id = $3
-              AND (uuid = $4 OR CAST(id AS TEXT) = $5)
+              AND owner_type = $3
+              AND owner_id = $4
+              AND (uuid = $5 OR CAST(id AS TEXT) = $6)
             LIMIT 1
             "#,
         )
         .bind(tenant_id)
         .bind(organization_id)
+        .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
         .bind(owner_id)
         .bind(ledger_key)
         .bind(ledger_key)
@@ -1186,7 +1189,12 @@ impl PostgresCommerceAccountStore {
         )))
         .bind(tenant_id)
         .bind(organization_id)
-        .bind(OWNER_TYPE_USER)
+        .bind(
+            query
+                .owner_type
+                .as_deref()
+                .unwrap_or(OWNER_TYPE_USER),
+        )
         .bind(owner_id)
         .bind(asset_code_from_type(&CommerceAccountAssetType::Points))
         .bind(paging.fetch_limit)
@@ -1605,6 +1613,7 @@ impl PostgresCommerceAccountStore {
             &mut **tx,
             tenant_id,
             organization_id,
+            &account.owner_type,
             owner_id,
             ledger_id,
             &command,

@@ -194,13 +194,15 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
             FROM acct_ledger_entry
             WHERE tenant_id = $1
               AND organization_id = $2
-              AND owner_id = $3
-              AND id = $4
+              AND owner_type = $3
+              AND owner_id = $4
+              AND id = $5
             LIMIT 1
             "#,
         )
         .bind(tenant_id)
         .bind(organization_id)
+        .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
         .bind(owner_id)
         .bind(ledger_id)
         .fetch_optional(&self.pool)
@@ -553,6 +555,7 @@ async fn expire_one_points_lot(
         &mut **tx,
         tenant_id,
         account.organization_id,
+        &account.owner_type,
         account.owner_id,
         ledger_id,
         &billing_command,
@@ -570,7 +573,7 @@ async fn load_account_for_expire(
 ) -> Result<StoredAccount, CommerceServiceError> {
     let row = sqlx::query(
         r#"
-        SELECT id, uuid, tenant_id, organization_id, owner_id, asset_code, currency_code,
+        SELECT id, uuid, tenant_id, organization_id, owner_type, owner_id, asset_code, currency_code,
                available_amount, frozen_amount, pending_amount, status, version
         FROM acct_account
         WHERE tenant_id = $1 AND id = $2

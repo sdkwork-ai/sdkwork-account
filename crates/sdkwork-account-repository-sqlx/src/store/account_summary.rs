@@ -67,6 +67,7 @@ pub async fn load_wallet_summary_stats_postgres(
     tenant_id: i64,
     organization_id: i64,
     owner_id: i64,
+    owner_type: &str,
 ) -> Result<WalletSummaryStats, CommerceServiceError> {
     let monthly_total: i64 = sqlx::query_scalar(
         r#"
@@ -75,6 +76,7 @@ pub async fn load_wallet_summary_stats_postgres(
         WHERE tenant_id = $1
           AND organization_id = $2
           AND owner_id = $3
+          AND owner_type = $4
           AND direction = 'debit'
           AND occurred_at >= date_trunc('month', NOW())
         "#,
@@ -82,6 +84,7 @@ pub async fn load_wallet_summary_stats_postgres(
     .bind(tenant_id)
     .bind(organization_id)
     .bind(owner_id)
+    .bind(owner_type)
     .fetch_one(pool)
     .await
     .map_err(|error| store_error("failed to load monthly consumption total", error))?;
@@ -93,6 +96,7 @@ pub async fn load_wallet_summary_stats_postgres(
         WHERE tenant_id = $1
           AND organization_id = $2
           AND owner_id = $3
+          AND owner_type = $4
           AND direction = 'debit'
           AND occurred_at >= date_trunc('month', NOW())
         GROUP BY history_type
@@ -103,6 +107,7 @@ pub async fn load_wallet_summary_stats_postgres(
     .bind(tenant_id)
     .bind(organization_id)
     .bind(owner_id)
+    .bind(owner_type)
     .fetch_all(pool)
     .await
     .map_err(|error| store_error("failed to load monthly consumption breakdown", error))?;

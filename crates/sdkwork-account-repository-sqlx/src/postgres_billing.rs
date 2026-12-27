@@ -6,7 +6,7 @@ use sqlx::{PgPool, Row};
 use crate::postgres_account::integer_cell;
 use crate::store::{
     finalize_list_page, format_i64, optional_org_string, org_id_from_option, parse_subject_i64,
-    resolve_list_sql_paging, store_error,
+    resolve_list_sql_paging, store_error, OWNER_TYPE_USER,
 };
 
 #[derive(Debug, Clone)]
@@ -41,16 +41,18 @@ impl PostgresCommerceBillingHistoryStore {
                 FROM acct_billing_history
                 WHERE tenant_id = $1
                   AND organization_id = $2
-                  AND owner_id = $3
-                  AND ($4::text IS NULL OR history_type = $4)
-                  AND ($5::text IS NULL OR CAST(status AS TEXT) = $5)
-                  AND occurred_at < $6
+                  AND owner_type = $3
+                  AND owner_id = $4
+                  AND ($5::text IS NULL OR history_type = $5)
+                  AND ($6::text IS NULL OR CAST(status AS TEXT) = $6)
+                  AND occurred_at < $7
                 ORDER BY occurred_at DESC, id DESC
-                LIMIT $7
+                LIMIT $8
                 "#
             )))
             .bind(tenant_id)
             .bind(organization_id)
+            .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
             .bind(owner_id)
             .bind(query.history_type.as_deref())
             .bind(query.status.as_deref())
@@ -71,15 +73,17 @@ impl PostgresCommerceBillingHistoryStore {
                 FROM acct_billing_history
                 WHERE tenant_id = $1
                   AND organization_id = $2
-                  AND owner_id = $3
-                  AND ($4::text IS NULL OR history_type = $4)
-                  AND ($5::text IS NULL OR CAST(status AS TEXT) = $5)
+                  AND owner_type = $3
+                  AND owner_id = $4
+                  AND ($5::text IS NULL OR history_type = $5)
+                  AND ($6::text IS NULL OR CAST(status AS TEXT) = $6)
                 ORDER BY occurred_at DESC, id DESC
-                LIMIT $6 OFFSET $7
+                LIMIT $7 OFFSET $8
                 "#
             )))
             .bind(tenant_id)
             .bind(organization_id)
+            .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
             .bind(owner_id)
             .bind(query.history_type.as_deref())
             .bind(query.status.as_deref())

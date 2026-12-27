@@ -13,6 +13,7 @@ pub async fn insert_billing_history_for_ledger_append_postgres<'e, E>(
     executor: E,
     tenant_id: i64,
     organization_id: i64,
+    owner_type: &str,
     owner_id: i64,
     ledger_id: i64,
     command: &AppendLedgerEntryCommand,
@@ -45,13 +46,14 @@ where
             (id, uuid, tenant_id, organization_id, owner_type, owner_id, history_no, history_type,
              direction, asset_code, amount, currency_code, points_delta, status, title,
              reference_no, source_type, source_id, occurred_at, created_at)
-        VALUES ($1, $2, $3, $4, 'USER', $5, $6, $7, $8, $9, $10::bigint, $11, $12::bigint, 1, $13, $14, 'ledger', $15, $16::timestamptz, $16::timestamptz)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::bigint, $11, $12::bigint, $13, 1, $14, $15, 'ledger', $16, $17::timestamptz, $17::timestamptz)
         "#,
     )
     .bind(next_entity_id()?)
     .bind(next_entity_uuid())
     .bind(tenant_id)
     .bind(organization_id)
+    .bind(owner_type)
     .bind(owner_id)
     .bind(&history_no)
     .bind(&history_type)

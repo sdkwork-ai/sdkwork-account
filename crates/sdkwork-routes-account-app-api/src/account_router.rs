@@ -401,6 +401,38 @@ impl CommerceAccountWalletStore for PostgresCommerceAccountStore {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct AppRuntimeWalletOwnerScope {
+    pub owner_id: String,
+    pub owner_type: Option<String>,
+}
+
+pub(crate) fn app_runtime_wallet_owner_scope(
+    subject: &crate::subject::AppRuntimeSubject,
+) -> Result<AppRuntimeWalletOwnerScope, CommerceServiceError> {
+    let organization_id = subject
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "0");
+    if let Some(organization_id) = organization_id {
+        let scope = sdkwork_utils_rust::organization_scope_id(Some(organization_id))
+            .and_then(|value| i64::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .ok_or_else(|| {
+                CommerceServiceError::validation("organization_id is not a valid organization scope")
+            })?;
+        return Ok(AppRuntimeWalletOwnerScope {
+            owner_id: scope.to_string(),
+            owner_type: Some("ORGANIZATION".to_owned()),
+        });
+    }
+    Ok(AppRuntimeWalletOwnerScope {
+        owner_id: subject.user_id.clone(),
+        owner_type: None,
+    })
+}
+
 pub fn app_account_wallet_router_with_postgres_pool(pool: PgPool) -> Router {
     build_app_account_wallet_router(Arc::new(PostgresCommerceAccountStore::new(pool)))
 }
@@ -480,7 +512,16 @@ async fn fetch_account_summary(
         subject.organization_id.as_deref(),
         &subject.user_id,
     ) {
-        Ok(query) => query,
+        Ok(mut query) => {
+            match app_runtime_wallet_owner_scope(&subject) {
+                Ok(owner) => {
+                    query.owner_user_id = owner.owner_id;
+                    query.owner_type = owner.owner_type;
+                }
+                Err(error) => return validation(Some(&ctx), error.message()),
+            }
+            query
+        }
         Err(error) => return validation(Some(&ctx), error.message()),
     };
 
@@ -510,12 +551,7 @@ async fn fetch_wallet_overview(
         Ok(asset_type) => asset_type,
         Err(response) => return response,
     };
-    let query = match WalletAccountListQuery::new(
-        &subject.tenant_id,
-        subject.organization_id.as_deref(),
-        &subject.user_id,
-        asset_type,
-    ) {
+    let query = match wallet_account_list_query(&subject, asset_type) {
         Ok(query) => query,
         Err(error) => return validation(Some(&ctx), error.message()),
     };
@@ -541,12 +577,7 @@ async fn fetch_wallet_accounts(
         Ok(asset_type) => asset_type,
         Err(response) => return response,
     };
-    let query = match WalletAccountListQuery::new(
-        &subject.tenant_id,
-        subject.organization_id.as_deref(),
-        &subject.user_id,
-        asset_type,
-    ) {
+    let query = match wallet_account_list_query(&subject, asset_type) {
         Ok(query) => query,
         Err(error) => return validation(Some(&ctx), error.message()),
     };
@@ -580,10 +611,14 @@ async fn fetch_wallet_transactions(
         Ok(asset_type) => asset_type,
         Err(response) => return response,
     };
-    let list_query = match WalletTransactionListQuery::new(
+    let owner = match app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
+    let mut list_query = match WalletTransactionListQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         query.account_id.as_deref(),
         asset_type,
         query.page,
@@ -593,6 +628,7 @@ async fn fetch_wallet_transactions(
         Ok(query) => query,
         Err(error) => return validation(Some(&ctx), error.message()),
     };
+    list_query.owner_type = owner.owner_type;
     let list_query_for_response = list_query.clone();
 
     match state.store.list_wallet_transactions(list_query).await {
@@ -612,15 +648,20 @@ async fn fetch_wallet_transaction(
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
     };
-    let query = match WalletTransactionDetailQuery::new(
+    let owner = match app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
+    let mut query = match WalletTransactionDetailQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         &transaction_id,
     ) {
         Ok(query) => query,
         Err(error) => return validation(Some(&ctx), error.message()),
     };
+    query.owner_type = owner.owner_type;
 
     match state.store.retrieve_wallet_transaction(query).await {
         Ok(Some(data)) => success_item(Some(&ctx), map_wallet_transaction(data)),
@@ -782,15 +823,20 @@ async fn fetch_points_lot_allocations(
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
     };
-    let query = match PointsLotAllocationListQuery::new(
+    let owner = match app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
+    let mut query = match PointsLotAllocationListQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         ledger_entry_id.trim(),
     ) {
         Ok(query) => query,
         Err(error) => return validation(Some(&ctx), error.message()),
     };
+    query.owner_type = owner.owner_type;
 
     match state.store.list_points_lot_allocations(query).await {
         Ok(items) => {
@@ -897,14 +943,21 @@ async fn fetch_points_lots(
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
     };
+    let owner = match app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
     let list_query = match PointsLotListQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         params.page,
         params.page_size,
     ) {
-        Ok(query) => query,
+        Ok(mut query) => {
+            query.owner_type = owner.owner_type;
+            query
+        }
         Err(error) => return validation(Some(&ctx), error.message()),
     };
     let paging =
@@ -975,17 +1028,24 @@ async fn fetch_account_holds(
         },
         None => None,
     };
+    let owner = match app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
     let list_query = match AccountHoldListQuery::new(AccountHoldListQueryInput {
         account_id: params.account_id.as_deref(),
         asset_type,
         organization_id: subject.organization_id.as_deref(),
-        owner_user_id: &subject.user_id,
+        owner_user_id: &owner.owner_id,
         page: params.page,
         page_size: params.page_size,
         status: params.status.as_deref(),
         tenant_id: &subject.tenant_id,
     }) {
-        Ok(query) => query,
+        Ok(mut query) => {
+            query.owner_type = owner.owner_type;
+            query
+        }
         Err(error) => return validation(Some(&ctx), error.message()),
     };
     let paging =
@@ -1024,13 +1084,20 @@ async fn fetch_account_hold(
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
     };
+    let owner = match app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
     let query = match AccountHoldDetailQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         hold_id.trim(),
     ) {
-        Ok(query) => query,
+        Ok(mut query) => {
+            query.owner_type = owner.owner_type;
+            query
+        }
         Err(error) => return validation(Some(&ctx), error.message()),
     };
 
@@ -1062,10 +1129,14 @@ async fn fetch_asset_ledger_entries(
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
     };
-    let list_query = match WalletTransactionListQuery::new(
+    let owner = match app_runtime_wallet_owner_scope(&subject) {
+        Ok(owner) => owner,
+        Err(error) => return validation(Some(&ctx), error.message()),
+    };
+    let mut list_query = match WalletTransactionListQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         query.account_id.as_deref(),
         Some(asset_type),
         query.page,
@@ -1075,6 +1146,7 @@ async fn fetch_asset_ledger_entries(
         Ok(query) => query,
         Err(error) => return validation(Some(&ctx), error.message()),
     };
+    list_query.owner_type = owner.owner_type;
     let list_query_for_response = list_query.clone();
 
     match state.store.list_wallet_transactions(list_query).await {
@@ -1087,12 +1159,15 @@ fn wallet_account_list_query(
     subject: &crate::subject::AppRuntimeSubject,
     asset_type: Option<CommerceAccountAssetType>,
 ) -> Result<WalletAccountListQuery, CommerceServiceError> {
-    WalletAccountListQuery::new(
+    let owner = app_runtime_wallet_owner_scope(subject)?;
+    let mut query = WalletAccountListQuery::new(
         &subject.tenant_id,
         subject.organization_id.as_deref(),
-        &subject.user_id,
+        &owner.owner_id,
         asset_type,
-    )
+    )?;
+    query.owner_type = owner.owner_type;
+    Ok(query)
 }
 
 #[allow(clippy::result_large_err)]
@@ -1443,5 +1518,34 @@ mod tests {
 
         assert_eq!(points_lot["grantedPoints"], json!("100"));
         assert_eq!(points_lot["remainingPoints"], json!("80"));
+    }
+
+    fn runtime_subject(organization_id: Option<&str>) -> crate::subject::AppRuntimeSubject {
+        crate::subject::AppRuntimeSubject {
+            tenant_id: "100001".to_owned(),
+            organization_id: organization_id.map(str::to_owned),
+            user_id: "40003".to_owned(),
+        }
+    }
+
+    #[test]
+    fn organization_login_wallet_scope_targets_the_organization_wallet() {
+        let raw_org = "iamorg-seat-wallet-scope";
+        let expected_scope =
+            sdkwork_utils_rust::organization_scope_id(Some(raw_org)).expect("mapped org scope");
+        let owner = app_runtime_wallet_owner_scope(&runtime_subject(Some(raw_org)))
+            .expect("organization wallet owner");
+        assert_eq!(owner.owner_id, expected_scope.to_string());
+        assert_eq!(owner.owner_type.as_deref(), Some("ORGANIZATION"));
+    }
+
+    #[test]
+    fn tenant_or_personal_login_wallet_scope_stays_user_owned() {
+        for organization_id in [None, Some("0"), Some("   ")] {
+            let owner = app_runtime_wallet_owner_scope(&runtime_subject(organization_id))
+                .expect("personal wallet owner");
+            assert_eq!(owner.owner_id, "40003");
+            assert_eq!(owner.owner_type, None);
+        }
     }
 }

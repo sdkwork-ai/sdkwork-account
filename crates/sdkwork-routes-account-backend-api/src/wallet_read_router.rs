@@ -451,6 +451,7 @@ async fn list_wallet_points_lots(
             page: Some(page),
             page_size: Some(page_size),
             tenant_id: subject.tenant_id.clone(),
+            owner_type: None,
         })
         .await;
     match listed {
@@ -526,6 +527,7 @@ async fn list_wallet_holds(
             page_size: Some(page_size),
             status,
             tenant_id: subject.tenant_id.clone(),
+            owner_type: None,
         })
         .await;
     match listed {

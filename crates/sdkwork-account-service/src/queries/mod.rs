@@ -5,6 +5,8 @@ pub struct AccountSummaryQuery {
     pub owner_user_id: String,
     pub organization_id: Option<String>,
     pub tenant_id: String,
+    /// Owner subject kind (defaults to USER when None).
+    pub owner_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -47,6 +49,8 @@ pub struct WalletTransactionDetailQuery {
     pub owner_user_id: String,
     pub tenant_id: String,
     pub transaction_id: String,
+    /// Owner subject kind (defaults to USER when None).
+    pub owner_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,6 +71,8 @@ pub struct BillingHistoryListQuery {
     pub page_size: Option<i64>,
     pub status: Option<String>,
     pub tenant_id: String,
+    /// Owner subject kind (defaults to USER when None).
+    pub owner_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,6 +82,8 @@ pub struct PointsLotListQuery {
     pub page: Option<i64>,
     pub page_size: Option<i64>,
     pub tenant_id: String,
+    /// Owner subject kind (defaults to USER when None).
+    pub owner_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,6 +96,8 @@ pub struct AccountHoldListQuery {
     pub page_size: Option<i64>,
     pub status: Option<String>,
     pub tenant_id: String,
+    /// Owner subject kind (defaults to USER when None).
+    pub owner_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -108,6 +118,8 @@ pub struct PointsLotAllocationListQuery {
     pub organization_id: Option<String>,
     pub owner_user_id: String,
     pub tenant_id: String,
+    /// Owner subject kind (defaults to USER when None).
+    pub owner_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -116,6 +128,8 @@ pub struct AccountHoldDetailQuery {
     pub organization_id: Option<String>,
     pub owner_user_id: String,
     pub tenant_id: String,
+    /// Owner subject kind (defaults to USER when None).
+    pub owner_type: Option<String>,
 }
 
 impl AccountSummaryQuery {
@@ -128,6 +142,7 @@ impl AccountSummaryQuery {
             owner_user_id: required_text("owner_user_id", owner_user_id)?,
             organization_id: optional_text(organization_id),
             tenant_id: required_text("tenant_id", tenant_id)?,
+            owner_type: None,
         })
     }
 }
@@ -233,6 +248,7 @@ impl WalletTransactionDetailQuery {
             owner_user_id: required_text("owner_user_id", owner_user_id)?,
             tenant_id: required_text("tenant_id", tenant_id)?,
             transaction_id: required_text("transaction_id", transaction_id)?,
+            owner_type: None,
         })
     }
 }
@@ -288,6 +304,7 @@ impl BillingHistoryListQuery {
             page_size,
             status: optional_text(status),
             tenant_id: required_text("tenant_id", tenant_id)?,
+            owner_type: None,
         })
     }
 
@@ -329,6 +346,7 @@ impl PointsLotListQuery {
             page,
             page_size,
             tenant_id: required_text("tenant_id", tenant_id)?,
+            owner_type: None,
         })
     }
 
@@ -367,6 +385,7 @@ impl AccountHoldListQuery {
             page_size: input.page_size,
             status: optional_text(input.status),
             tenant_id: required_text("tenant_id", input.tenant_id)?,
+            owner_type: None,
         })
     }
 
@@ -413,6 +432,7 @@ impl AccountHoldDetailQuery {
             organization_id: optional_text(organization_id),
             owner_user_id: required_text("owner_user_id", owner_user_id)?,
             tenant_id: required_text("tenant_id", tenant_id)?,
+            owner_type: None,
         })
     }
 }
@@ -429,6 +449,7 @@ impl PointsLotAllocationListQuery {
             organization_id: optional_text(organization_id),
             owner_user_id: required_text("owner_user_id", owner_user_id)?,
             tenant_id: required_text("tenant_id", tenant_id)?,
+            owner_type: None,
         })
     }
 }

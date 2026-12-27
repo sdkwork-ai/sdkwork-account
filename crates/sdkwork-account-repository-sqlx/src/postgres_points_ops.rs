@@ -88,6 +88,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
                     ON account.id = lot.account_id
                    AND account.tenant_id = lot.tenant_id
                 WHERE lot.tenant_id = $1
+                  AND lot.organization_id = $2
                   AND account.organization_id = $2
                   AND account.asset_code = 'points'
                   AND lot.status = $3
@@ -124,7 +125,14 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
                     continue;
                 }
                 expire_one_points_lot(
-                    &mut tx, tenant_id, lot_id, account_id, amount, &command, &now,
+                    &mut tx,
+                    tenant_id,
+                    organization_id,
+                    lot_id,
+                    account_id,
+                    amount,
+                    &command,
+                    &now,
                 )
                 .await?;
                 expired_lot_count += 1;
@@ -220,7 +228,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
             r#"
             SELECT id, uuid, ledger_id, lot_id, amount, created_at
             FROM acct_points_lot_allocation
-            WHERE tenant_id = $1 AND ledger_id = $2
+            WHERE tenant_id = $1 AND ledger_id = $2 AND organization_id = $4
             ORDER BY id ASC
             LIMIT $3
             "#,
@@ -228,6 +236,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
         .bind(tenant_id)
         .bind(ledger_id)
         .bind(i64::from(MAX_LIST_PAGE_SIZE))
+        .bind(organization_id)
         .fetch_all(&self.pool)
         .await
         .map_err(|error| store_error("failed to list points lot allocations", error))?;
@@ -241,6 +250,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
     ) -> Result<PointsSummarySnapshot, CommerceServiceError> {
         let snapshot = self.retrieve_points_account_snapshot(query.clone()).await?;
         let tenant_id = parse_subject_i64("tenant_id", &query.tenant_id)?;
+        let organization_id = org_id_from_option(query.organization_id.as_deref())?;
         let account_id = parse_subject_i64("account_id", &snapshot.account.id)?;
 
         let now = Utc::now().to_rfc3339();
@@ -252,13 +262,17 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
                     THEN remaining_amount ELSE 0
                 END), 0) AS unswept_expired_points
             FROM acct_points_lot
-            WHERE tenant_id = $2 AND account_id = $3 AND status = $4
+            WHERE tenant_id = $2
+              AND organization_id = $5
+              AND account_id = $3
+              AND status = $4
             "#,
         )
         .bind(&now)
         .bind(tenant_id)
         .bind(account_id)
         .bind(ACCOUNT_STATUS_ACTIVE)
+        .bind(organization_id)
         .fetch_one(&self.pool)
         .await
         .map_err(|error| store_error("failed to load unswept expired points", error))?;
@@ -270,6 +284,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
                 COALESCE(SUM(CASE WHEN direction = 'debit' THEN CAST(amount AS BIGINT) ELSE 0 END), 0) AS month_debit
             FROM acct_ledger_entry
             WHERE tenant_id = $1
+              AND organization_id = $3
               AND account_id = $2
               AND asset_code = 'points'
               AND created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC')
@@ -277,6 +292,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
         )
         .bind(tenant_id)
         .bind(account_id)
+        .bind(organization_id)
         .fetch_one(&self.pool)
         .await
         .map_err(|error| store_error("failed to load monthly points ledger stats", error))?;
@@ -349,11 +365,12 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
                     r#"
                     SELECT COALESCE(SUM(remaining_amount), 0)
                     FROM acct_points_lot
-                    WHERE tenant_id = $1 AND account_id = $2
+                    WHERE tenant_id = $1 AND account_id = $2 AND organization_id = $3
                     "#,
                 )
                 .bind(tenant_id)
                 .bind(account_id)
+                .bind(organization_id)
                 .fetch_one(&self.pool)
                 .await
                 .map_err(|error| {
@@ -388,6 +405,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
 async fn expire_one_points_lot(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     lot_id: i64,
     account_id: i64,
     amount: i64,
@@ -396,7 +414,12 @@ async fn expire_one_points_lot(
 ) -> Result<(), CommerceServiceError> {
     require_positive_amount(i128::from(amount), "lot remaining_amount")?;
 
-    let account = load_account_for_expire(tx, tenant_id, account_id).await?;
+    let account = load_account_for_expire(tx, tenant_id, organization_id, account_id).await?;
+    if account.organization_id != organization_id {
+        return Err(CommerceServiceError::not_found(
+            "points account does not belong to the authenticated organization scope",
+        ));
+    }
     let current_balance = parse_amount_minor(&account.available_amount)?;
     let amount_i128 = i128::from(amount);
     if current_balance < amount_i128 {
@@ -503,7 +526,7 @@ async fn expire_one_points_lot(
         r#"
         UPDATE acct_points_lot
         SET remaining_amount = 0, status = $1, updated_at = $2::timestamptz
-        WHERE id = $3 AND tenant_id = $4 AND status = $5
+        WHERE id = $3 AND tenant_id = $4 AND status = $5 AND organization_id = $6
         "#,
     )
     .bind(POINTS_LOT_STATUS_EXPIRED)
@@ -511,6 +534,7 @@ async fn expire_one_points_lot(
     .bind(lot_id)
     .bind(tenant_id)
     .bind(ACCOUNT_STATUS_ACTIVE)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to mark points lot expired", error))?;
@@ -518,8 +542,9 @@ async fn expire_one_points_lot(
     sqlx::query(
         r#"
         INSERT INTO acct_points_lot_allocation
-            (id, uuid, tenant_id, account_id, ledger_id, lot_id, amount, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+            (id, uuid, tenant_id, account_id, ledger_id, lot_id, amount, created_at,
+             organization_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9)
         "#,
     )
     .bind(next_entity_id()?)
@@ -530,6 +555,7 @@ async fn expire_one_points_lot(
     .bind(lot_id)
     .bind(amount)
     .bind(now)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert expire lot allocation", error))?;
@@ -572,6 +598,7 @@ async fn expire_one_points_lot(
 async fn load_account_for_expire(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     account_id: i64,
 ) -> Result<StoredAccount, CommerceServiceError> {
     let row = sqlx::query(
@@ -579,12 +606,13 @@ async fn load_account_for_expire(
         SELECT id, uuid, tenant_id, organization_id, owner_type, owner_id, asset_code, currency_code,
                available_amount, frozen_amount, pending_amount, status, version
         FROM acct_account
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND organization_id = $3 AND id = $2
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
     .bind(account_id)
+    .bind(organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load account for lot expiry", error))?

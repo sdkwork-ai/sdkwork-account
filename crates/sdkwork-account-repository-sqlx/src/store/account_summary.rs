@@ -133,6 +133,7 @@ pub async fn load_wallet_summary_stats_postgres(
 pub async fn sum_spendable_points_lots_postgres(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     account_id: i64,
     now: &str,
 ) -> Result<i64, CommerceServiceError> {
@@ -141,6 +142,7 @@ pub async fn sum_spendable_points_lots_postgres(
         SELECT COALESCE(SUM(remaining_amount), 0)
         FROM acct_points_lot
         WHERE tenant_id = $1
+          AND organization_id = $4
           AND account_id = $2
           AND status = 1
           AND remaining_amount > 0
@@ -150,6 +152,7 @@ pub async fn sum_spendable_points_lots_postgres(
     .bind(tenant_id)
     .bind(account_id)
     .bind(now)
+    .bind(organization_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(|error| store_error("failed to sum spendable points lots", error))

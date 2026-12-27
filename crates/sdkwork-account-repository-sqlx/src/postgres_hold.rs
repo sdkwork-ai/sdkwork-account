@@ -107,7 +107,11 @@ impl PostgresCommerceAccountStore {
         }
         if command.asset_type == CommerceAccountAssetType::Points {
             let spendable = crate::store::account_summary::sum_spendable_points_lots_postgres(
-                &mut tx, tenant_id, account.id, &now,
+                &mut tx,
+                tenant_id,
+                organization_id,
+                account.id,
+                &now,
             )
             .await?;
             if i128::from(spendable) < hold_amount {
@@ -493,8 +497,14 @@ impl PostgresCommerceAccountStore {
         let settled_points = i64::try_from(settled_amount).map_err(|_| {
             CommerceServiceError::invalid_state("settled amount does not fit a point amount")
         })?;
-        let planned =
-            plan_allowance_consumption(&mut tx, tenant_id, account_id, settled_points).await?;
+        let planned = plan_allowance_consumption(
+            &mut tx,
+            tenant_id,
+            organization_id,
+            account_id,
+            settled_points,
+        )
+        .await?;
         let covered: i128 = planned.iter().map(|item| i128::from(item.amount)).sum();
         let wallet_spent = settled_amount - covered;
         let token_bank_plan = if asset_type == CommerceAccountAssetType::TokenBank {
@@ -555,8 +565,15 @@ impl PostgresCommerceAccountStore {
             apply_token_bank_reservation_plan(&mut tx, tenant_id, &now, plan).await?;
         } else if !planned.is_empty() {
             let ledger_id = parse_subject_i64("ledger_id", &ledger_entry.id)?;
-            apply_allowance_consumption(&mut tx, tenant_id, account_id, ledger_id, &planned)
-                .await?;
+            apply_allowance_consumption(
+                &mut tx,
+                tenant_id,
+                organization_id,
+                account_id,
+                ledger_id,
+                &planned,
+            )
+            .await?;
         }
 
         sqlx::query(
@@ -968,6 +985,7 @@ impl PostgresCommerceAccountStore {
                     expires_at: None,
                     ledger_id: debit_ledger_id,
                     now: &now,
+                    organization_id,
                     source_type: &command.business_type,
                     tenant_id,
                 },
@@ -982,6 +1000,7 @@ impl PostgresCommerceAccountStore {
                     expires_at: None,
                     ledger_id: credit_ledger_id,
                     now: &now,
+                    organization_id,
                     source_type: &command.business_type,
                     tenant_id,
                 },
@@ -1554,12 +1573,13 @@ pub struct AllowanceConsumption {
 pub async fn take_allowance_lots(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     account_id: i64,
     ledger_id: i64,
     amount: i64,
 ) -> Result<Vec<AllowanceConsumption>, CommerceServiceError> {
-    let plan = plan_allowance_consumption(tx, tenant_id, account_id, amount).await?;
-    apply_allowance_consumption(tx, tenant_id, account_id, ledger_id, &plan).await?;
+    let plan = plan_allowance_consumption(tx, tenant_id, organization_id, account_id, amount).await?;
+    apply_allowance_consumption(tx, tenant_id, organization_id, account_id, ledger_id, &plan).await?;
     Ok(plan)
 }
 
@@ -1572,6 +1592,7 @@ pub async fn take_allowance_lots(
 async fn plan_allowance_consumption(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     account_id: i64,
     amount: i64,
 ) -> Result<Vec<AllowanceConsumption>, CommerceServiceError> {
@@ -1583,6 +1604,7 @@ async fn plan_allowance_consumption(
         SELECT id, remaining_amount
         FROM acct_points_lot
         WHERE tenant_id = $1
+          AND organization_id = $3
           AND account_id = $2
           AND status = 1
           AND remaining_amount > 0
@@ -1593,6 +1615,7 @@ async fn plan_allowance_consumption(
     )
     .bind(tenant_id)
     .bind(account_id)
+    .bind(organization_id)
     .fetch_all(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load allowance lots for consumption", error))?;
@@ -1626,6 +1649,7 @@ async fn plan_allowance_consumption(
 async fn apply_allowance_consumption(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     account_id: i64,
     ledger_id: i64,
     plan: &[AllowanceConsumption],
@@ -1634,18 +1658,21 @@ async fn apply_allowance_consumption(
         sqlx::query(
             "UPDATE acct_points_lot
                 SET remaining_amount = remaining_amount - $1, updated_at = now()
-              WHERE tenant_id = $2 AND id = $3 AND remaining_amount >= $1",
+              WHERE tenant_id = $2 AND id = $3 AND remaining_amount >= $1
+                AND organization_id = $4",
         )
         .bind(consumption.amount)
         .bind(tenant_id)
         .bind(consumption.lot_id)
+        .bind(organization_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to consume an allowance lot", error))?;
         sqlx::query(
             "INSERT INTO acct_points_lot_allocation
-                 (id, uuid, tenant_id, account_id, ledger_id, lot_id, amount, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, now())",
+                 (id, uuid, tenant_id, account_id, ledger_id, lot_id, amount, created_at,
+                  organization_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8)",
         )
         .bind(next_entity_id()?)
         .bind(next_entity_uuid())
@@ -1654,6 +1681,7 @@ async fn apply_allowance_consumption(
         .bind(ledger_id)
         .bind(consumption.lot_id)
         .bind(consumption.amount)
+        .bind(organization_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to record an allowance allocation", error))?;
@@ -1761,6 +1789,7 @@ async fn append_settlement_ledger(
                 expires_at: None,
                 ledger_id,
                 now,
+                organization_id: account.organization_id,
                 source_type: &command.business_type,
                 tenant_id,
             },

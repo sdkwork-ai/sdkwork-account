@@ -388,6 +388,7 @@ async fn fetch_policy_by_id(
 async fn allowance_snapshot(
     pool: &PgPool,
     tenant_id: i64,
+    organization_id: i64,
     account_id: i64,
 ) -> Result<(i64, i64), CommerceServiceError> {
     let row = sqlx::query(
@@ -397,6 +398,7 @@ async fn allowance_snapshot(
             CAST(COALESCE(SUM(CASE WHEN source_type = $3 THEN remaining_amount ELSE 0 END), 0) AS BIGINT) AS trial_remaining
         FROM acct_points_lot
         WHERE tenant_id = $1
+          AND organization_id = $4
           AND account_id = $2
           AND status = 1
           AND remaining_amount > 0
@@ -406,6 +408,7 @@ async fn allowance_snapshot(
     .bind(tenant_id)
     .bind(account_id)
     .bind(sdkwork_account_service::POINTS_LOT_SOURCE_TRIAL)
+    .bind(organization_id)
     .fetch_one(pool)
     .await
     .map_err(|error| store_error("failed to read the allowance snapshot", error))?;
@@ -606,7 +609,9 @@ impl PostgresBillingPolicyStore {
         // when the wallet has no lots, so those charge modes keep failing closed
         // instead of admitting against credits that do not exist.
         let (allowance_remaining_points, trial_remaining_points) = match account_id {
-            Some(account_id) => allowance_snapshot(&self.pool, tenant_id, account_id).await?,
+            Some(account_id) => {
+                allowance_snapshot(&self.pool, tenant_id, organization_id, account_id).await?
+            }
             None => (0, 0),
         };
         // Token Bank lots are the composition of the spendable aggregate. Use
@@ -614,9 +619,11 @@ impl PostgresBillingPolicyStore {
         // unswept lot cannot be admitted; wallets that predate the lot table
         // and have no lot rows keep the legacy aggregate fallback.
         let available_points = match account_id {
-            Some(account_id) => token_bank_usable_remaining(&self.pool, tenant_id, account_id)
-                .await?
-                .unwrap_or(available_points),
+            Some(account_id) => {
+                token_bank_usable_remaining(&self.pool, tenant_id, organization_id, account_id)
+                    .await?
+                    .unwrap_or(available_points)
+            }
             None => available_points,
         };
         let capacity = AccountCapacity {
@@ -705,7 +712,7 @@ async fn organization_token_bank_usable_points(
     else {
         return Ok(0);
     };
-    let usable = token_bank_usable_remaining(pool, tenant_id, wallet.account_id)
+    let usable = token_bank_usable_remaining(pool, tenant_id, organization_id, wallet.account_id)
         .await?
         .unwrap_or(wallet.available_amount);
     Ok(usable.max(0))
@@ -714,6 +721,7 @@ async fn organization_token_bank_usable_points(
 async fn token_bank_usable_remaining(
     pool: &PgPool,
     tenant_id: i64,
+    organization_id: i64,
     account_id: i64,
 ) -> Result<Option<i64>, CommerceServiceError> {
     let row = sqlx::query(
@@ -726,11 +734,12 @@ async fn token_bank_usable_remaining(
                  AND (expires_at IS NULL OR expires_at > now())
                 THEN remaining_amount ELSE 0 END), 0) AS BIGINT) AS usable_remaining
         FROM acct_token_bank_lot
-        WHERE tenant_id = $1 AND account_id = $2
+        WHERE tenant_id = $1 AND organization_id = $3 AND account_id = $2
         "#,
     )
     .bind(tenant_id)
     .bind(account_id)
+    .bind(organization_id)
     .fetch_one(pool)
     .await
     .map_err(|error| store_error("failed to read the token bank lot snapshot", error))?;

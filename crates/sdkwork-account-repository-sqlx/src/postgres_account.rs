@@ -1171,6 +1171,7 @@ impl PostgresCommerceAccountStore {
             .retrieve_wallet_account_for_asset(query.clone(), CommerceAccountAssetType::Points)
             .await?;
         let tenant_id = parse_subject_i64("tenant_id", &query.tenant_id)?;
+        let organization_id = org_id_from_option(query.organization_id.as_deref())?;
         let account_id = parse_subject_i64("account_id", &account.id)?;
 
         let stats = sqlx::query(
@@ -1185,6 +1186,7 @@ impl PostgresCommerceAccountStore {
                 END), 0) AS expiring_points
             FROM acct_points_lot
             WHERE tenant_id = $1
+              AND organization_id = $4
               AND account_id = $2
               AND status = $3
             "#,
@@ -1192,6 +1194,7 @@ impl PostgresCommerceAccountStore {
         .bind(tenant_id)
         .bind(account_id)
         .bind(ACCOUNT_STATUS_ACTIVE)
+        .bind(organization_id)
         .fetch_one(&self.pool)
         .await
         .map_err(|error| store_error("failed to load points lot stats", error))?;
@@ -1222,6 +1225,7 @@ impl PostgresCommerceAccountStore {
                 ON account.id = lot.account_id
                AND account.tenant_id = lot.tenant_id
             WHERE lot.tenant_id = $1
+              AND lot.organization_id = $2
               AND account.organization_id = $2
               AND account.owner_type = $3
               AND account.owner_id = $4
@@ -1254,6 +1258,7 @@ impl PostgresCommerceAccountStore {
                 ON account.id = lot.account_id
                AND account.tenant_id = lot.tenant_id
             WHERE lot.tenant_id = $1
+              AND lot.organization_id = $2
               AND account.organization_id = $2
               AND account.owner_type = $3
               AND account.owner_id = $4
@@ -1676,6 +1681,7 @@ impl PostgresCommerceAccountStore {
                     expires_at: command.expires_at.as_deref(),
                     ledger_id,
                     now: &now,
+                    organization_id,
                     source_type: &command.business_type,
                     tenant_id,
                 },
@@ -2431,6 +2437,7 @@ pub(crate) struct PointsLotMovementInput<'a> {
     pub expires_at: Option<&'a str>,
     pub ledger_id: i64,
     pub now: &'a str,
+    pub organization_id: i64,
     pub source_type: &'a str,
     pub tenant_id: i64,
 }
@@ -2446,6 +2453,7 @@ pub(crate) async fn apply_points_lot_movement(
         expires_at,
         ledger_id,
         now,
+        organization_id,
         source_type,
         tenant_id,
     } = input;
@@ -2457,8 +2465,9 @@ pub(crate) async fn apply_points_lot_movement(
                 r#"
                 INSERT INTO acct_points_lot
                     (id, uuid, tenant_id, account_id, granted_amount, remaining_amount,
-                     source_type, source_id, expires_at, status, created_at, updated_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10, $11::timestamptz, $12::timestamptz)
+                     source_type, source_id, expires_at, status, created_at, updated_at,
+                     organization_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10, $11::timestamptz, $12::timestamptz, $13)
                 "#,
             )
             .bind(lot_id)
@@ -2473,6 +2482,7 @@ pub(crate) async fn apply_points_lot_movement(
             .bind(ACCOUNT_STATUS_ACTIVE)
             .bind(now)
             .bind(now)
+            .bind(organization_id)
             .execute(&mut **tx)
             .await
             .map_err(|error| store_error("failed to insert points lot", error))?;
@@ -2492,6 +2502,7 @@ pub(crate) async fn apply_points_lot_movement(
                         SELECT id, remaining_amount
                         FROM acct_points_lot
                         WHERE tenant_id = $1
+                          AND organization_id = $7
                           AND account_id = $2
                           AND status = $3
                           AND remaining_amount > 0
@@ -2507,6 +2518,7 @@ pub(crate) async fn apply_points_lot_movement(
                     .bind(now)
                     .bind(last_id)
                     .bind(POINTS_LOT_DEBIT_BATCH_SIZE)
+                    .bind(organization_id)
                     .fetch_all(&mut **tx)
                     .await
                     .map_err(|error| store_error("failed to load points lots for debit", error))?
@@ -2516,6 +2528,7 @@ pub(crate) async fn apply_points_lot_movement(
                         SELECT id, remaining_amount
                         FROM acct_points_lot
                         WHERE tenant_id = $1
+                          AND organization_id = $6
                           AND account_id = $2
                           AND status = $3
                           AND remaining_amount > 0
@@ -2529,6 +2542,7 @@ pub(crate) async fn apply_points_lot_movement(
                     .bind(ACCOUNT_STATUS_ACTIVE)
                     .bind(now)
                     .bind(POINTS_LOT_DEBIT_BATCH_SIZE)
+                    .bind(organization_id)
                     .fetch_all(&mut **tx)
                     .await
                     .map_err(|error| store_error("failed to load points lots for debit", error))?
@@ -2555,7 +2569,7 @@ pub(crate) async fn apply_points_lot_movement(
                         r#"
                         UPDATE acct_points_lot
                         SET remaining_amount = $1, status = $2, updated_at = $3::timestamptz
-                        WHERE id = $4 AND tenant_id = $5
+                        WHERE id = $4 AND tenant_id = $5 AND organization_id = $6
                         "#,
                     )
                     .bind(next_remaining)
@@ -2563,6 +2577,7 @@ pub(crate) async fn apply_points_lot_movement(
                     .bind(now)
                     .bind(lot_id)
                     .bind(tenant_id)
+                    .bind(organization_id)
                     .execute(&mut **tx)
                     .await
                     .map_err(|error| store_error("failed to consume points lot", error))?;
@@ -2570,8 +2585,9 @@ pub(crate) async fn apply_points_lot_movement(
                     sqlx::query(
                         r#"
                         INSERT INTO acct_points_lot_allocation
-                            (id, uuid, tenant_id, account_id, ledger_id, lot_id, amount, created_at)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+                            (id, uuid, tenant_id, account_id, ledger_id, lot_id, amount, created_at,
+                             organization_id)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9)
                         "#,
                     )
                     .bind(next_entity_id()?)
@@ -2582,6 +2598,7 @@ pub(crate) async fn apply_points_lot_movement(
                     .bind(lot_id)
                     .bind(consume)
                     .bind(now)
+                    .bind(organization_id)
                     .execute(&mut **tx)
                     .await
                     .map_err(|error| {
@@ -2597,11 +2614,12 @@ pub(crate) async fn apply_points_lot_movement(
                 r#"
                 SELECT CAST(COALESCE(SUM(remaining_amount), 0) AS BIGINT)
                 FROM acct_points_lot
-                WHERE tenant_id = $1 AND account_id = $2
+                WHERE tenant_id = $1 AND account_id = $2 AND organization_id = $3
                 "#,
             )
             .bind(tenant_id)
             .bind(account_id)
+            .bind(organization_id)
             .fetch_one(&mut **tx)
             .await
             .map_err(|error| store_error("failed to sum points lot remaining", error))?;

@@ -114,7 +114,7 @@ async fn consumption_takes_the_soonest_expiring_lot_first() {
     let ledger_id = next_id();
 
     let mut tx = pool.begin().await.expect("begin");
-    let consumed = take_allowance_lots(&mut tx, TENANT_ID, account_id, ledger_id, 1_500_000)
+    let consumed = take_allowance_lots(&mut tx, TENANT_ID, 0, account_id, ledger_id, 1_500_000)
         .await
         .expect("consume allowance");
     tx.commit().await.expect("commit");
@@ -154,7 +154,7 @@ async fn expired_and_empty_lots_cannot_pay_and_the_charge_is_bounded() {
     let ledger_id = next_id();
 
     let mut tx = pool.begin().await.expect("begin");
-    let consumed = take_allowance_lots(&mut tx, TENANT_ID, account_id, ledger_id, 50_000_000)
+    let consumed = take_allowance_lots(&mut tx, TENANT_ID, 0, account_id, ledger_id, 50_000_000)
         .await
         .expect("consume allowance");
     tx.commit().await.expect("commit");
@@ -179,7 +179,7 @@ async fn a_charge_without_allowance_lots_consumes_nothing() {
     };
     let account_id = seed_wallet(&pool, OWNER_EMPTY).await;
     let mut tx = pool.begin().await.expect("begin");
-    let consumed = take_allowance_lots(&mut tx, TENANT_ID, account_id, next_id(), 1_000)
+    let consumed = take_allowance_lots(&mut tx, TENANT_ID, 0, account_id, next_id(), 1_000)
         .await
         .expect("consume allowance");
     tx.commit().await.expect("commit");

@@ -435,15 +435,17 @@ fn fence_compensation_matches(
 async fn load_fence_event_by_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
 ) -> Result<Option<FenceEventRow>, CommerceServiceError> {
     sqlx::query_as::<_, FenceEventRow>(
         "SELECT fence_id, request_hash, credit_applied, ledger_id
          FROM acct_ledger_fulfillment_fence_event
-         WHERE tenant_id = $1 AND idempotency_key = $2
+         WHERE tenant_id = $1 AND organization_id = $2 AND idempotency_key = $3
            AND event_type IN ('compensated', 'superseded')",
     )
     .bind(tenant_id)
+    .bind(organization_id)
     .bind(idempotency_key)
     .fetch_optional(&mut **tx)
     .await
@@ -1409,9 +1411,10 @@ impl PostgresCommerceAccountStore {
                     }
                     if let Some(posting_ref) = posting_ref.as_deref() {
                         let existing: Option<i64> = sqlx::query_scalar(
-                            "SELECT id FROM acct_token_bank_lot_posting WHERE tenant_id = $1 AND posting_ref = $2 LIMIT 1",
+                            "SELECT id FROM acct_token_bank_lot_posting WHERE tenant_id = $1 AND organization_id = $2 AND posting_ref = $3 LIMIT 1",
                         )
                         .bind(tenant_id)
+                        .bind(organization_id)
                         .bind(posting_ref)
                         .fetch_optional(&mut **tx)
                         .await
@@ -1762,7 +1765,13 @@ impl PostgresCommerceAccountStore {
         .await?;
 
         if let Some(event) =
-            load_fence_event_by_idempotency(&mut tx, tenant_id, &command.idempotency_key).await?
+            load_fence_event_by_idempotency(
+                &mut tx,
+                tenant_id,
+                organization_id,
+                &command.idempotency_key,
+            )
+            .await?
         {
             if event.fence_id != fence.id || event.request_hash != request_hash.as_str() {
                 return Err(CommerceServiceError::conflict(

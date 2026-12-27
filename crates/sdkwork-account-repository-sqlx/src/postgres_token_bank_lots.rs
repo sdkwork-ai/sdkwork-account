@@ -344,9 +344,10 @@ pub(crate) async fn credit_token_bank_lot(
     }
 
     let posting_exists: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM acct_token_bank_lot_posting WHERE tenant_id = $1 AND posting_ref = $2 LIMIT 1",
+        "SELECT id FROM acct_token_bank_lot_posting WHERE tenant_id = $1 AND organization_id = $2 AND posting_ref = $3 LIMIT 1",
     )
     .bind(input.tenant_id)
+    .bind(input.organization_id)
     .bind(posting_ref)
     .fetch_optional(&mut **tx)
     .await
@@ -1069,11 +1070,12 @@ impl PostgresCommerceAccountStore {
             r#"
             SELECT id, uuid, lot_id
             FROM acct_token_bank_lot_posting
-            WHERE tenant_id = $1 AND posting_ref = $2
+            WHERE tenant_id = $1 AND organization_id = $2 AND posting_ref = $3
             LIMIT 1
             "#,
         )
         .bind(tenant_id)
+        .bind(organization_id)
         .bind(command.posting_ref.trim())
         .fetch_optional(&self.pool)
         .await

@@ -32,6 +32,7 @@ interface Captured {
   accountParams?: unknown;
   ledgerParams?: unknown;
   lotsParams?: unknown;
+  holdsList?: unknown;
   authorizeBody?: unknown;
 }
 
@@ -100,7 +101,8 @@ function fakeClient(
         },
       },
       holds: {
-        async list() {
+        async list(params?: unknown) {
+          captured.holdsList = params;
           return {
             items: [],
             pageInfo: { mode: "offset" as const, page: 1, pageSize: 50, totalItems: "0", hasMore: false },
@@ -179,6 +181,38 @@ it("account listing forwards only the scope fields the caller supplied", async (
     ownerUserId: "5001",
     ownerType: "ORGANIZATION",
     assetType: undefined,
+  });
+});
+
+it("points lots and holds forward the wallet owner kind for organization scope", async () => {
+  const captured: Captured = {};
+  const service = createSdkworkAccountAdminService(fakeClient(captured));
+  const scope = { organizationId: "9001", ownerUserId: "9001", ownerType: "ORGANIZATION" as const };
+  await service.loadOverview(scope);
+  assert.deepEqual(captured.lotsParams, {
+    organizationId: "9001",
+    ownerUserId: "9001",
+    ownerType: "ORGANIZATION",
+    pageSize: 200,
+  });
+  await service.listPointsLots(scope, { page: 1, pageSize: 50 });
+  assert.deepEqual(captured.lotsParams, {
+    organizationId: "9001",
+    ownerUserId: "9001",
+    ownerType: "ORGANIZATION",
+    page: 1,
+    pageSize: 50,
+  });
+  await service.listHolds(scope, { page: 1, pageSize: 50, status: "held" });
+  assert.deepEqual(captured.holdsList, {
+    organizationId: "9001",
+    ownerUserId: "9001",
+    ownerType: "ORGANIZATION",
+    accountId: undefined,
+    assetType: undefined,
+    status: "held",
+    page: 1,
+    pageSize: 50,
   });
 });
 

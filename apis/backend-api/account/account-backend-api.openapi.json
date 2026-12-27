@@ -468,6 +468,19 @@
             }
           },
           {
+            "name": "owner_type",
+            "in": "query",
+            "required": false,
+            "description": "Wallet owner kind.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "USER",
+                "ORGANIZATION"
+              ]
+            }
+          },
+          {
             "name": "account_id",
             "in": "query",
             "required": false,

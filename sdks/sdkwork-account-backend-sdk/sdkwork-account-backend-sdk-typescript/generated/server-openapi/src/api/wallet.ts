@@ -139,6 +139,7 @@ async create(body: CreateAccountTransferRequest, requestOptions?: ApiRequestOpti
 export interface WalletHoldsListParams {
   organizationId?: string;
   ownerUserId?: string;
+  ownerType?: 'USER' | 'ORGANIZATION';
   accountId?: string;
   assetType?: 'cash' | 'points' | 'token_bank';
   status?: 'held' | 'settled' | 'released' | 'expired';
@@ -162,6 +163,7 @@ async list(params?: WalletHoldsListParams, requestOptions?: ApiRequestOptions): 
     const query = buildQueryString([
       { name: 'organization_id', value: params?.organizationId, style: 'form', explode: true, allowReserved: false },
       { name: 'owner_user_id', value: params?.ownerUserId, style: 'form', explode: true, allowReserved: false },
+      { name: 'owner_type', value: params?.ownerType, style: 'form', explode: true, allowReserved: false },
       { name: 'account_id', value: params?.accountId, style: 'form', explode: true, allowReserved: false },
       { name: 'asset_type', value: params?.assetType, style: 'form', explode: true, allowReserved: false },
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },

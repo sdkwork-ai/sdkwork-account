@@ -141,6 +141,8 @@ struct WalletPointsLotsQueryRequest {
     organization_id: Option<String>,
     #[serde(default, alias = "ownerUserId")]
     owner_user_id: Option<String>,
+    #[serde(default, alias = "ownerType")]
+    owner_type: Option<String>,
     #[serde(default)]
     page: Option<i64>,
     #[serde(default, rename = "page_size")]
@@ -165,6 +167,8 @@ struct WalletHoldsQueryRequest {
     organization_id: Option<String>,
     #[serde(default, alias = "ownerUserId")]
     owner_user_id: Option<String>,
+    #[serde(default, alias = "ownerType")]
+    owner_type: Option<String>,
     #[serde(default, alias = "accountId")]
     account_id: Option<String>,
     #[serde(default, alias = "assetType")]
@@ -491,7 +495,7 @@ async fn list_wallet_points_lots(
             page: Some(page),
             page_size: Some(page_size),
             tenant_id: subject.tenant_id.clone(),
-            owner_type: None,
+            owner_type: query.owner_type,
         })
         .await;
     match listed {
@@ -571,7 +575,7 @@ async fn list_wallet_holds(
             page_size: Some(page_size),
             status,
             tenant_id: subject.tenant_id.clone(),
-            owner_type: None,
+            owner_type: query.owner_type,
         })
         .await;
     match listed {

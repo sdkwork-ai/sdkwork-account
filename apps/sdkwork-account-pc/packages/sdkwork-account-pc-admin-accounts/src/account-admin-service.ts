@@ -423,6 +423,7 @@ export function createSdkworkAccountAdminService(client: SdkworkAccountAdminClie
         client.wallet.pointsLots.list({
           organizationId: scope.organizationId ?? undefined,
           ownerUserId: scope.ownerUserId,
+          ownerType: scope.ownerType,
           pageSize: 200,
         }),
       ]);
@@ -485,6 +486,7 @@ export function createSdkworkAccountAdminService(client: SdkworkAccountAdminClie
       return client.wallet.pointsLots.list({
         organizationId: scope.organizationId ?? undefined,
         ownerUserId: scope.ownerUserId,
+        ownerType: scope.ownerType,
         page: page.page,
         pageSize: page.pageSize,
       });
@@ -511,6 +513,7 @@ export function createSdkworkAccountAdminService(client: SdkworkAccountAdminClie
       return client.wallet.holds.list({
         organizationId: scope.organizationId ?? undefined,
         ownerUserId: scope.ownerUserId,
+        ownerType: scope.ownerType,
         accountId: page.accountId,
         assetType: scope.assetType,
         status: page.status,

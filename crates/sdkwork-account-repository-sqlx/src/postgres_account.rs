@@ -1295,7 +1295,15 @@ impl PostgresCommerceAccountStore {
                 now_dt,
             )? {
                 IdempotencyRecordAction::Replay => {
-                    let outcome = load_replayed_outcome(tx, tenant_id, owner_id, &command).await?;
+                    let outcome = load_replayed_outcome(
+                        tx,
+                        tenant_id,
+                        organization_id,
+                        owner_id,
+                        command.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER),
+                        &command,
+                    )
+                    .await?;
                     return Ok(outcome);
                 }
                 IdempotencyRecordAction::ReclaimLock => {
@@ -2147,7 +2155,9 @@ async fn load_account_by_owner_asset(
 async fn load_replayed_outcome(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     owner_id: i64,
+    owner_type: &str,
     command: &AppendLedgerEntryCommand,
 ) -> Result<AppendLedgerEntryOutcome, CommerceServiceError> {
     let row = sqlx::query(
@@ -2156,12 +2166,18 @@ async fn load_replayed_outcome(
                direction, amount, balance_before, balance_after, business_type, business_no,
                request_no, idempotency_key, created_at
         FROM acct_ledger_entry
-        WHERE tenant_id = $1 AND owner_id = $2 AND idempotency_key = $3
+        WHERE tenant_id = $1
+          AND organization_id = $2
+          AND owner_type = $3
+          AND owner_id = $4
+          AND idempotency_key = $5
         ORDER BY created_at DESC, id DESC
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_type)
     .bind(owner_id)
     .bind(&command.idempotency_key)
     .fetch_optional(&mut **tx)
@@ -2171,12 +2187,16 @@ async fn load_replayed_outcome(
 
     let ledger_entry = map_wallet_transaction(&row)?;
     let account_id = parse_subject_i64("account_id", &ledger_entry.account_id)?;
-    let account = load_account_item_for_replay(tx, account_id).await?;
+    let account =
+        load_account_item_for_replay(tx, tenant_id, organization_id, owner_id, account_id).await?;
     Ok(AppendLedgerEntryOutcome::replayed(account, ledger_entry))
 }
 
 async fn load_account_item_for_replay(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_id: i64,
     account_id: i64,
 ) -> Result<WalletAccountItem, CommerceServiceError> {
     let row = sqlx::query(
@@ -2185,10 +2205,16 @@ async fn load_account_item_for_replay(
                available_amount, frozen_amount, pending_amount, status, version
         FROM acct_account
         WHERE id = $1
+          AND tenant_id = $2
+          AND organization_id = $3
+          AND owner_id = $4
         LIMIT 1
         "#,
     )
     .bind(account_id)
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load replayed account", error))?

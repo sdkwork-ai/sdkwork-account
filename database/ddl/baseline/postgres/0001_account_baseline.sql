@@ -1022,3 +1022,10 @@ CREATE INDEX IF NOT EXISTS idx_acct_token_bank_lot_reservation_lot
     ON acct_token_bank_lot_reservation (tenant_id, lot_id, status);
 
 COMMIT;
+
+-- Reference/FK and tenant-scope supporting indexes (DATABASE_SPEC.md section 10.1,
+-- DB180; baseline parity with 0005_account_reference_indexes).
+CREATE INDEX IF NOT EXISTS idx_acct_outbox_event_tenant_scope
+    ON acct_outbox_event (tenant_id, id);
+CREATE INDEX IF NOT EXISTS idx_acct_ledger_fulfillment_fence_event_fence_id
+    ON acct_ledger_fulfillment_fence_event (fence_id);

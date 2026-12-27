@@ -70,6 +70,7 @@ impl PostgresCommerceAccountStore {
         insert_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_CREATE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -181,6 +182,7 @@ impl PostgresCommerceAccountStore {
         complete_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_CREATE_SCOPE,
             &command.idempotency_key,
             hold_id,
@@ -250,6 +252,7 @@ impl PostgresCommerceAccountStore {
         insert_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_RELEASE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -346,6 +349,7 @@ impl PostgresCommerceAccountStore {
         complete_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_RELEASE_SCOPE,
             &command.idempotency_key,
             parse_subject_i64("hold_id", &hold.id)?,
@@ -442,6 +446,7 @@ impl PostgresCommerceAccountStore {
         insert_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_SETTLE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -578,6 +583,7 @@ impl PostgresCommerceAccountStore {
         complete_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_SETTLE_SCOPE,
             &command.idempotency_key,
             parse_subject_i64("hold_id", &hold.id)?,
@@ -765,6 +771,7 @@ impl PostgresCommerceAccountStore {
         if let Some(row) = load_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             TRANSFER_CREATE_SCOPE,
             &command.idempotency_key,
         )
@@ -794,6 +801,7 @@ impl PostgresCommerceAccountStore {
                     reclaim_idempotency_scoped_public(
                         &mut tx,
                         tenant_id,
+                        organization_id,
                         TRANSFER_CREATE_SCOPE,
                         &command.idempotency_key,
                         request_hash.as_str(),
@@ -806,6 +814,7 @@ impl PostgresCommerceAccountStore {
             insert_idempotency_scoped(
                 &mut tx,
                 tenant_id,
+                organization_id,
                 TRANSFER_CREATE_SCOPE,
                 &command.idempotency_key,
                 request_hash.as_str(),
@@ -1029,6 +1038,7 @@ impl PostgresCommerceAccountStore {
         complete_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             TRANSFER_CREATE_SCOPE,
             &command.idempotency_key,
             transfer_id,
@@ -1167,6 +1177,7 @@ impl PostgresCommerceAccountStore {
         if let Some(replayed) = try_replay_hold_expire_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             request_hash.as_str(),
         )
@@ -1181,6 +1192,7 @@ impl PostgresCommerceAccountStore {
         insert_idempotency_scoped(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_EXPIRE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -1268,6 +1280,7 @@ impl PostgresCommerceAccountStore {
         complete_hold_expire_idempotency_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             &outcome,
             &now,
@@ -1396,11 +1409,18 @@ async fn expire_one_expired_hold_postgres(
 async fn try_replay_hold_expire_postgres(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     request_hash: &str,
 ) -> Result<Option<ExpireExpiredHoldsOutcome>, CommerceServiceError> {
-    let Some(row) =
-        load_idempotency_scoped_public(tx, tenant_id, HOLD_EXPIRE_SCOPE, idempotency_key).await?
+    let Some(row) = load_idempotency_scoped_public(
+        tx,
+        tenant_id,
+        organization_id,
+        HOLD_EXPIRE_SCOPE,
+        idempotency_key,
+    )
+    .await?
     else {
         return Ok(None);
     };
@@ -1422,6 +1442,7 @@ async fn try_replay_hold_expire_postgres(
             reclaim_idempotency_scoped_public(
                 tx,
                 tenant_id,
+                organization_id,
                 HOLD_EXPIRE_SCOPE,
                 idempotency_key,
                 request_hash,
@@ -1460,6 +1481,7 @@ async fn try_replay_hold_expire_postgres(
 async fn complete_hold_expire_idempotency_postgres(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     outcome: &ExpireExpiredHoldsOutcome,
     now: &str,
@@ -1477,6 +1499,7 @@ async fn complete_hold_expire_idempotency_postgres(
         UPDATE acct_idempotency_record
         SET status = 'COMPLETED', target_id = 0, response_snapshot = $1::jsonb, locked_until = NULL, updated_at = $2::timestamptz
         WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+          AND organization_id = $6
         "#,
     )
     .bind(&snapshot)
@@ -1484,6 +1507,7 @@ async fn complete_hold_expire_idempotency_postgres(
     .bind(tenant_id)
     .bind(HOLD_EXPIRE_SCOPE)
     .bind(idempotency_key)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to complete hold expire idempotency", error))?;
@@ -2206,7 +2230,9 @@ async fn try_replay_hold_mutation(
     idempotency_key: &str,
     request_hash: &str,
 ) -> Result<Option<HoldMutationOutcome>, CommerceServiceError> {
-    let Some(row) = load_idempotency_scoped(tx, tenant_id, scope, idempotency_key).await? else {
+    let Some(row) =
+        load_idempotency_scoped(tx, tenant_id, organization_id, scope, idempotency_key).await?
+    else {
         return Ok(None);
     };
     if string_cell(&row, "request_hash") != request_hash {
@@ -2226,6 +2252,7 @@ async fn try_replay_hold_mutation(
             reclaim_idempotency_scoped_public(
                 tx,
                 tenant_id,
+                organization_id,
                 scope,
                 idempotency_key,
                 request_hash,
@@ -2406,6 +2433,7 @@ fn parse_direction(value: &str) -> Result<CommerceLedgerDirection, CommerceServi
 pub(crate) async fn insert_idempotency_scoped_public(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
     request_hash: &str,
@@ -2415,6 +2443,7 @@ pub(crate) async fn insert_idempotency_scoped_public(
     insert_idempotency_scoped(
         tx,
         tenant_id,
+        organization_id,
         scope,
         idempotency_key,
         request_hash,
@@ -2427,6 +2456,7 @@ pub(crate) async fn insert_idempotency_scoped_public(
 pub(crate) async fn reclaim_idempotency_scoped_public(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
     request_hash: &str,
@@ -2437,7 +2467,7 @@ pub(crate) async fn reclaim_idempotency_scoped_public(
         r#"
         UPDATE acct_idempotency_record
         SET status = 'LOCKED', request_hash = $1, locked_until = $2::timestamptz, updated_at = $3::timestamptz
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4 AND organization_id = $7 AND scope = $5 AND idempotency_key = $6
           AND (status = 'FAILED' OR (status = 'LOCKED' AND locked_until <= $3::timestamptz))
         "#,
     )
@@ -2447,6 +2477,7 @@ pub(crate) async fn reclaim_idempotency_scoped_public(
     .bind(tenant_id)
     .bind(scope)
     .bind(idempotency_key)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to reclaim idempotency lock", error))?;
@@ -2462,15 +2493,17 @@ pub(crate) async fn reclaim_idempotency_scoped_public(
 pub(crate) async fn load_idempotency_scoped_public(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
 ) -> Result<Option<sqlx::postgres::PgRow>, CommerceServiceError> {
-    load_idempotency_scoped(tx, tenant_id, scope, idempotency_key).await
+    load_idempotency_scoped(tx, tenant_id, organization_id, scope, idempotency_key).await
 }
 
 async fn load_idempotency_scoped(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
 ) -> Result<Option<sqlx::postgres::PgRow>, CommerceServiceError> {
@@ -2479,12 +2512,14 @@ async fn load_idempotency_scoped(
         SELECT request_hash, status, response_snapshot::text AS response_snapshot
         FROM acct_idempotency_record
         WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+          AND organization_id = $4
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
     .bind(scope)
     .bind(idempotency_key)
+    .bind(organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load idempotency record", error))
@@ -2493,6 +2528,7 @@ async fn load_idempotency_scoped(
 async fn insert_idempotency_scoped(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
     request_hash: &str,
@@ -2504,8 +2540,8 @@ async fn insert_idempotency_scoped(
         r#"
         INSERT INTO acct_idempotency_record
             (id, uuid, tenant_id, scope, idempotency_key, request_hash, target_type, status,
-             locked_until, expire_at, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'LOCKED', $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::timestamptz)
+             locked_until, expire_at, created_at, updated_at, organization_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'LOCKED', $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::timestamptz, $12)
         "#,
     )
     .bind(next_entity_id()?)
@@ -2519,6 +2555,7 @@ async fn insert_idempotency_scoped(
     .bind(&lock_expires)
     .bind(now)
     .bind(now)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| {
@@ -2530,6 +2567,7 @@ async fn insert_idempotency_scoped(
 async fn complete_idempotency_scoped(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
     target_id: i64,
@@ -2540,7 +2578,7 @@ async fn complete_idempotency_scoped(
         r#"
         UPDATE acct_idempotency_record
         SET status = 'COMPLETED', target_id = $1, response_snapshot = $2::jsonb, locked_until = NULL, updated_at = $3::timestamptz
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4 AND organization_id = $7 AND scope = $5 AND idempotency_key = $6
         "#,
     )
     .bind(target_id)
@@ -2549,6 +2587,7 @@ async fn complete_idempotency_scoped(
     .bind(tenant_id)
     .bind(scope)
     .bind(idempotency_key)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to complete idempotency record", error))?;

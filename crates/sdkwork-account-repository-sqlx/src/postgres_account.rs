@@ -1347,7 +1347,9 @@ impl PostgresCommerceAccountStore {
         let now_dt = Utc::now();
         let now = now_dt.to_rfc3339();
         let lock_expires = idempotency_lock_expires_at_rfc3339(now_dt);
-        if let Some(row) = load_idempotency_row(tx, tenant_id, &command.idempotency_key).await? {
+        if let Some(row) =
+            load_idempotency_row(tx, tenant_id, organization_id, &command.idempotency_key).await?
+        {
             match resolve_idempotency_from_row_fields(
                 request_hash.as_str(),
                 &string_cell(&row, "request_hash"),
@@ -1371,6 +1373,7 @@ impl PostgresCommerceAccountStore {
                     crate::postgres_hold::reclaim_idempotency_scoped_public(
                         tx,
                         tenant_id,
+                        organization_id,
                         LEDGER_APPEND_SCOPE,
                         &command.idempotency_key,
                         request_hash.as_str(),
@@ -1383,6 +1386,7 @@ impl PostgresCommerceAccountStore {
             insert_idempotency_lock(
                 tx,
                 tenant_id,
+                organization_id,
                 &command,
                 request_hash.as_str(),
                 &now,
@@ -1728,6 +1732,7 @@ impl PostgresCommerceAccountStore {
         complete_idempotency(
             tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             ledger_id,
             &ledger_entry,
@@ -1972,19 +1977,21 @@ async fn insert_ledger_appended_outbox(
 async fn load_idempotency_row(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
 ) -> Result<Option<sqlx::postgres::PgRow>, CommerceServiceError> {
     sqlx::query(
         r#"
         SELECT request_hash, status, CAST(locked_until AS TEXT) AS locked_until
         FROM acct_idempotency_record
-        WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+        WHERE tenant_id = $1 AND organization_id = $4 AND scope = $2 AND idempotency_key = $3
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
     .bind(LEDGER_APPEND_SCOPE)
     .bind(idempotency_key)
+    .bind(organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load idempotency record", error))
@@ -1993,6 +2000,7 @@ async fn load_idempotency_row(
 async fn insert_idempotency_lock(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     command: &AppendLedgerEntryCommand,
     request_hash: &str,
     now: &str,
@@ -2002,8 +2010,8 @@ async fn insert_idempotency_lock(
         r#"
         INSERT INTO acct_idempotency_record
             (id, uuid, tenant_id, scope, idempotency_key, request_hash, target_type, status,
-             locked_until, expire_at, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, 'ledger', 'LOCKED', $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::timestamptz)
+             locked_until, expire_at, created_at, updated_at, organization_id)
+        VALUES ($1, $2, $3, $4, $5, $6, 'ledger', 'LOCKED', $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11)
         "#,
     )
     .bind(next_entity_id()?)
@@ -2016,6 +2024,7 @@ async fn insert_idempotency_lock(
     .bind(lock_expires)
     .bind(now)
     .bind(now)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| map_idempotency_insert_error("failed to insert idempotency lock", error))?;
@@ -2025,6 +2034,7 @@ async fn insert_idempotency_lock(
 async fn complete_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     ledger_id: i64,
     ledger_entry: &WalletTransactionItem,
@@ -2046,7 +2056,7 @@ async fn complete_idempotency(
             response_snapshot = $2::jsonb,
             locked_until = NULL,
             updated_at = $3::timestamptz
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4 AND organization_id = $7 AND scope = $5 AND idempotency_key = $6
         "#,
     )
     .bind(ledger_id)
@@ -2055,6 +2065,7 @@ async fn complete_idempotency(
     .bind(tenant_id)
     .bind(LEDGER_APPEND_SCOPE)
     .bind(idempotency_key)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to complete idempotency record", error))?;

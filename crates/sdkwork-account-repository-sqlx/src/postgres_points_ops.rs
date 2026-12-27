@@ -41,6 +41,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
         if let Some(replayed) = try_replay_points_expire(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             request_hash.as_str(),
         )
@@ -55,6 +56,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
         crate::postgres_hold::insert_idempotency_scoped_public(
             &mut tx,
             tenant_id,
+            organization_id,
             POINTS_LOT_EXPIRE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -144,6 +146,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
         complete_points_expire_idempotency(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             &outcome,
             &now,
@@ -593,12 +596,14 @@ async fn load_account_for_expire(
 async fn try_replay_points_expire(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     request_hash: &str,
 ) -> Result<Option<ExpirePointsLotsOutcome>, CommerceServiceError> {
     let Some(row) = crate::postgres_hold::load_idempotency_scoped_public(
         tx,
         tenant_id,
+        organization_id,
         POINTS_LOT_EXPIRE_SCOPE,
         idempotency_key,
     )
@@ -624,6 +629,7 @@ async fn try_replay_points_expire(
             crate::postgres_hold::reclaim_idempotency_scoped_public(
                 tx,
                 tenant_id,
+                organization_id,
                 POINTS_LOT_EXPIRE_SCOPE,
                 idempotency_key,
                 request_hash,
@@ -659,6 +665,7 @@ async fn try_replay_points_expire(
 async fn complete_points_expire_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     outcome: &ExpirePointsLotsOutcome,
     now: &str,
@@ -676,6 +683,7 @@ async fn complete_points_expire_idempotency(
         UPDATE acct_idempotency_record
         SET status = 'COMPLETED', response_snapshot = $1, locked_until = NULL, updated_at = $2::timestamptz
         WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+          AND organization_id = $6
         "#,
     )
     .bind(snapshot)
@@ -683,6 +691,7 @@ async fn complete_points_expire_idempotency(
     .bind(tenant_id)
     .bind(POINTS_LOT_EXPIRE_SCOPE)
     .bind(idempotency_key)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to complete points expire idempotency", error))?;

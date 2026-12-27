@@ -1122,6 +1122,7 @@ impl PostgresCommerceAccountStore {
         if let Some(replayed) = replay_token_bank_cap(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             request_hash.as_str(),
         )
@@ -1135,6 +1136,7 @@ impl PostgresCommerceAccountStore {
         insert_token_bank_idempotency(
             &mut tx,
             tenant_id,
+            organization_id,
             TOKEN_BANK_LOT_CAP_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -1246,6 +1248,7 @@ impl PostgresCommerceAccountStore {
             complete_token_bank_cap_idempotency(
                 &mut tx,
                 tenant_id,
+                organization_id,
                 &command.idempotency_key,
                 &outcome,
                 &now,
@@ -1477,6 +1480,7 @@ impl PostgresCommerceAccountStore {
         complete_token_bank_cap_idempotency(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             &outcome,
             &now,
@@ -1523,6 +1527,7 @@ impl PostgresCommerceAccountStore {
         if let Some(replayed) = replay_token_bank_expire(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             request_hash.as_str(),
         )
@@ -1536,6 +1541,7 @@ impl PostgresCommerceAccountStore {
         insert_token_bank_idempotency(
             &mut tx,
             tenant_id,
+            organization_id,
             TOKEN_BANK_LOT_EXPIRE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -1665,6 +1671,7 @@ impl PostgresCommerceAccountStore {
         complete_token_bank_expire_idempotency(
             &mut tx,
             tenant_id,
+            organization_id,
             &command.idempotency_key,
             &outcome,
             &now,
@@ -2013,6 +2020,7 @@ async fn expire_one_token_bank_lot(
 async fn insert_token_bank_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
     request_hash: &str,
@@ -2024,9 +2032,9 @@ async fn insert_token_bank_idempotency(
         r#"
         INSERT INTO acct_idempotency_record
             (id, uuid, tenant_id, scope, idempotency_key, request_hash, target_type, status,
-             locked_until, expire_at, created_at, updated_at)
+             locked_until, expire_at, created_at, updated_at, organization_id)
         VALUES ($1, $2, $3, $4, $5, $6, $7, 'LOCKED', $8::timestamptz, $9::timestamptz,
-                $10::timestamptz, $11::timestamptz)
+                $10::timestamptz, $11::timestamptz, $12)
         "#,
     )
     .bind(next_entity_id()?)
@@ -2040,6 +2048,7 @@ async fn insert_token_bank_idempotency(
     .bind(&lock_expires)
     .bind(now)
     .bind(now)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| {
@@ -2054,12 +2063,14 @@ async fn insert_token_bank_idempotency(
 async fn replay_token_bank_cap(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     request_hash: &str,
 ) -> Result<Option<CapTokenBankLotSourceOutcome>, CommerceServiceError> {
     let Some(row) = crate::postgres_hold::load_idempotency_scoped_public(
         tx,
         tenant_id,
+        organization_id,
         TOKEN_BANK_LOT_CAP_SCOPE,
         idempotency_key,
     )
@@ -2083,6 +2094,7 @@ async fn replay_token_bank_cap(
             crate::postgres_hold::reclaim_idempotency_scoped_public(
                 tx,
                 tenant_id,
+                organization_id,
                 TOKEN_BANK_LOT_CAP_SCOPE,
                 idempotency_key,
                 request_hash,
@@ -2166,6 +2178,7 @@ async fn replay_token_bank_cap(
 async fn complete_token_bank_cap_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     outcome: &CapTokenBankLotSourceOutcome,
     now: &str,
@@ -2195,6 +2208,7 @@ async fn complete_token_bank_cap_idempotency(
         SET status = 'COMPLETED', target_id = 0, response_snapshot = $1::jsonb,
             locked_until = NULL, updated_at = $2::timestamptz
         WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+          AND organization_id = $6
         "#,
     )
     .bind(snapshot)
@@ -2202,6 +2216,7 @@ async fn complete_token_bank_cap_idempotency(
     .bind(tenant_id)
     .bind(TOKEN_BANK_LOT_CAP_SCOPE)
     .bind(idempotency_key)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to complete token bank cap idempotency", error))?;
@@ -2211,12 +2226,14 @@ async fn complete_token_bank_cap_idempotency(
 async fn replay_token_bank_expire(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     request_hash: &str,
 ) -> Result<Option<ExpireTokenBankLotsOutcome>, CommerceServiceError> {
     let Some(row) = crate::postgres_hold::load_idempotency_scoped_public(
         tx,
         tenant_id,
+        organization_id,
         TOKEN_BANK_LOT_EXPIRE_SCOPE,
         idempotency_key,
     )
@@ -2240,6 +2257,7 @@ async fn replay_token_bank_expire(
             crate::postgres_hold::reclaim_idempotency_scoped_public(
                 tx,
                 tenant_id,
+                organization_id,
                 TOKEN_BANK_LOT_EXPIRE_SCOPE,
                 idempotency_key,
                 request_hash,
@@ -2277,6 +2295,7 @@ async fn replay_token_bank_expire(
 async fn complete_token_bank_expire_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
     outcome: &ExpireTokenBankLotsOutcome,
     now: &str,
@@ -2293,6 +2312,7 @@ async fn complete_token_bank_expire_idempotency(
         SET status = 'COMPLETED', target_id = 0, response_snapshot = $1::jsonb,
             locked_until = NULL, updated_at = $2::timestamptz
         WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+          AND organization_id = $6
         "#,
     )
     .bind(snapshot)
@@ -2300,6 +2320,7 @@ async fn complete_token_bank_expire_idempotency(
     .bind(tenant_id)
     .bind(TOKEN_BANK_LOT_EXPIRE_SCOPE)
     .bind(idempotency_key)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to complete token bank expire idempotency", error))?;

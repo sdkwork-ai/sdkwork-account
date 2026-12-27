@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS acct_journal (
     id BIGINT NOT NULL,
     uuid VARCHAR(64) NOT NULL,
     tenant_id BIGINT NOT NULL,
+    organization_id BIGINT NOT NULL DEFAULT 0,
     business_type VARCHAR(64) NOT NULL,
     business_no VARCHAR(128) NOT NULL,
     request_no VARCHAR(128) NOT NULL,
@@ -72,8 +73,8 @@ CREATE TABLE IF NOT EXISTS acct_journal (
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_acct_journal PRIMARY KEY (id),
     CONSTRAINT uk_acct_journal_uuid UNIQUE (uuid),
-    CONSTRAINT uk_acct_journal_idempotency UNIQUE (tenant_id, idempotency_key),
-    CONSTRAINT uk_acct_journal_business_no UNIQUE (tenant_id, business_no)
+    CONSTRAINT uk_acct_journal_idempotency UNIQUE (tenant_id, organization_id, idempotency_key),
+    CONSTRAINT uk_acct_journal_business_no UNIQUE (tenant_id, organization_id, business_no)
 );
 
 CREATE TABLE IF NOT EXISTS acct_journal_line (
@@ -84,13 +85,15 @@ CREATE TABLE IF NOT EXISTS acct_journal_line (
     amount BIGINT NOT NULL,
     ledger_id BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    organization_id BIGINT NOT NULL DEFAULT 0,
     CONSTRAINT pk_acct_journal_line PRIMARY KEY (id),
     CONSTRAINT chk_acct_journal_line_direction CHECK (direction IN ('DEBIT', 'CREDIT')),
     CONSTRAINT chk_acct_journal_line_amount CHECK (amount > 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_acct_journal_line_journal
-    ON acct_journal_line (journal_id);
+    ON acct_journal_line (tenant_id, organization_id, journal_id);
 
 CREATE TABLE IF NOT EXISTS acct_ledger_entry (
     id BIGINT NOT NULL,
@@ -452,6 +455,7 @@ CREATE TABLE IF NOT EXISTS acct_outbox_event (
     id BIGINT NOT NULL,
     uuid VARCHAR(64) NOT NULL,
     tenant_id BIGINT NOT NULL,
+    organization_id BIGINT NOT NULL DEFAULT 0,
     aggregate_type VARCHAR(64) NOT NULL,
     aggregate_id BIGINT NOT NULL,
     event_type VARCHAR(100) NOT NULL,
@@ -467,11 +471,13 @@ CREATE TABLE IF NOT EXISTS acct_outbox_event (
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_acct_outbox_event PRIMARY KEY (id),
     CONSTRAINT uk_acct_outbox_event_uuid UNIQUE (uuid),
-    CONSTRAINT uk_acct_outbox_event_key UNIQUE (event_key)
+    CONSTRAINT uk_acct_outbox_event_key UNIQUE (tenant_id, organization_id, event_key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_acct_outbox_event_status_retry
     ON acct_outbox_event (status, next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_acct_outbox_event_owner_status_retry
+    ON acct_outbox_event (tenant_id, organization_id, status, next_retry_at);
 
 CREATE TABLE IF NOT EXISTS acct_billing_history (
     id BIGINT NOT NULL,
@@ -1201,5 +1207,106 @@ CREATE INDEX IF NOT EXISTS idx_acct_points_lot_account_expires
 DROP INDEX IF EXISTS idx_acct_points_lot_allocation_ledger;
 CREATE INDEX IF NOT EXISTS idx_acct_points_lot_allocation_ledger
     ON acct_points_lot_allocation (tenant_id, organization_id, ledger_id);
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0009_account_journal_owner_scope.up.sql
+-- sdkwork:migration
+-- id: 0009_account_journal_owner_scope
+-- engine: postgres
+-- module: sdkwork-account
+-- purpose: Make double-entry journal headers and lines owner-scoped by adding
+--   organization_id to acct_journal and (tenant_id, organization_id) to
+--   acct_journal_line, backfilling owner columns from ledger/account rows, and
+--   widening journal uniqueness and line lookup indexes to bind the exact
+--   (tenant_id, organization_id) owner (PAYMENT_SCOPE_SPEC.md section 5/7,
+--   DATABASE_SPEC.md section 16.5).
+-- reversible: false
+-- rollback: forward-fix (reverting would drop journal-owner attribution and
+--   re-introduce tenant-wide journal business/idempotency key collisions)
+-- transactional: true
+-- lock: explicit
+-- lock_timeout: 5s
+-- statement_timeout: 60s
+
+BEGIN;
+
+ALTER TABLE acct_journal
+    ADD COLUMN IF NOT EXISTS organization_id BIGINT NOT NULL DEFAULT 0;
+UPDATE acct_journal AS journal
+SET organization_id = ledger.organization_id
+FROM acct_ledger_entry AS ledger
+WHERE ledger.tenant_id = journal.tenant_id
+  AND ledger.journal_id = journal.id
+  AND journal.organization_id = 0
+  AND ledger.organization_id <> 0;
+
+ALTER TABLE acct_journal_line
+    ADD COLUMN IF NOT EXISTS tenant_id BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE acct_journal_line
+    ADD COLUMN IF NOT EXISTS organization_id BIGINT NOT NULL DEFAULT 0;
+UPDATE acct_journal_line AS journal_line
+SET tenant_id = account.tenant_id,
+    organization_id = account.organization_id
+FROM acct_account AS account
+WHERE account.id = journal_line.account_id
+  AND (journal_line.tenant_id = 0 OR journal_line.organization_id = 0);
+
+ALTER TABLE acct_journal
+    DROP CONSTRAINT IF EXISTS uk_acct_journal_idempotency;
+ALTER TABLE acct_journal
+    ADD CONSTRAINT uk_acct_journal_idempotency
+    UNIQUE (tenant_id, organization_id, idempotency_key);
+
+ALTER TABLE acct_journal
+    DROP CONSTRAINT IF EXISTS uk_acct_journal_business_no;
+ALTER TABLE acct_journal
+    ADD CONSTRAINT uk_acct_journal_business_no
+    UNIQUE (tenant_id, organization_id, business_no);
+
+DROP INDEX IF EXISTS idx_acct_journal_line_journal;
+CREATE INDEX IF NOT EXISTS idx_acct_journal_line_journal
+    ON acct_journal_line (tenant_id, organization_id, journal_id);
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0010_account_outbox_owner_scope.up.sql
+-- sdkwork:migration
+-- id: 0010_account_outbox_owner_scope
+-- engine: postgres
+-- module: sdkwork-account
+-- purpose: Make account outbox events owner-scoped by adding organization_id
+--   to acct_outbox_event, backfilling from the owning account, and replacing
+--   the tenant-wide event-key uniqueness with an owner-inclusive key and
+--   owner-aware retry lookup index (PAYMENT_SCOPE_SPEC.md section 5/7,
+--   DATABASE_SPEC.md section 16.5).
+-- reversible: false
+-- rollback: forward-fix (reverting would drop event-owner attribution and
+--   re-introduce tenant-wide outbox event-key collisions)
+-- transactional: true
+-- lock: explicit
+-- lock_timeout: 5s
+-- statement_timeout: 60s
+
+BEGIN;
+
+ALTER TABLE acct_outbox_event
+    ADD COLUMN IF NOT EXISTS organization_id BIGINT NOT NULL DEFAULT 0;
+UPDATE acct_outbox_event AS event
+SET organization_id = account.organization_id
+FROM acct_account AS account
+WHERE account.id = event.aggregate_id
+  AND account.tenant_id = event.tenant_id
+  AND event.aggregate_type = 'account'
+  AND event.organization_id = 0;
+
+ALTER TABLE acct_outbox_event
+    DROP CONSTRAINT IF EXISTS uk_acct_outbox_event_key;
+ALTER TABLE acct_outbox_event
+    ADD CONSTRAINT uk_acct_outbox_event_key
+    UNIQUE (tenant_id, organization_id, event_key);
+
+CREATE INDEX IF NOT EXISTS idx_acct_outbox_event_owner_status_retry
+    ON acct_outbox_event (tenant_id, organization_id, status, next_retry_at);
 
 COMMIT;

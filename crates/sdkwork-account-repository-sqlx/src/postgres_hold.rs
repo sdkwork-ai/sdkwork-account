@@ -198,6 +198,7 @@ impl PostgresCommerceAccountStore {
         emit_domain_outbox_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             account.id,
             OUTBOX_EVENT_TYPE_HOLD_CREATED,
             &command.idempotency_key,
@@ -365,6 +366,7 @@ impl PostgresCommerceAccountStore {
         emit_domain_outbox_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             account.id,
             OUTBOX_EVENT_TYPE_HOLD_RELEASED,
             &command.idempotency_key,
@@ -613,6 +615,7 @@ impl PostgresCommerceAccountStore {
         emit_domain_outbox_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             account.id,
             OUTBOX_EVENT_TYPE_HOLD_SETTLED,
             &command.idempotency_key,
@@ -899,8 +902,8 @@ impl PostgresCommerceAccountStore {
             r#"
             INSERT INTO acct_journal
                 (id, uuid, tenant_id, business_type, business_no, request_no, idempotency_key,
-                 status, trace_id, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+                 status, trace_id, created_at, organization_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11)
             "#,
         )
         .bind(journal_id)
@@ -913,6 +916,7 @@ impl PostgresCommerceAccountStore {
         .bind(TRANSFER_STATUS_COMPLETED)
         .bind(&trace_id)
         .bind(&now)
+        .bind(organization_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to insert transfer journal", error))?;
@@ -1069,6 +1073,7 @@ impl PostgresCommerceAccountStore {
         emit_domain_outbox_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             from_account.id,
             OUTBOX_EVENT_TYPE_TRANSFER_COMPLETED,
             &command.idempotency_key,
@@ -1310,6 +1315,7 @@ impl PostgresCommerceAccountStore {
             emit_domain_outbox_postgres(
                 &mut tx,
                 tenant_id,
+                organization_id,
                 last_account_id,
                 OUTBOX_EVENT_TYPE_HOLD_EXPIRED,
                 &command.idempotency_key,
@@ -1725,8 +1731,8 @@ async fn append_settlement_ledger(
         r#"
         INSERT INTO acct_journal
             (id, uuid, tenant_id, business_type, business_no, request_no, idempotency_key,
-             status, trace_id, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+             status, trace_id, created_at, organization_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11)
         "#,
     )
     .bind(journal_id)
@@ -1739,6 +1745,7 @@ async fn append_settlement_ledger(
     .bind(ACCOUNT_STATUS_ACTIVE)
     .bind(&trace_id)
     .bind(now)
+    .bind(account.organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert settlement journal", error))?;
@@ -1907,8 +1914,9 @@ async fn insert_transfer_ledger(
     sqlx::query(
         r#"
         INSERT INTO acct_journal_line
-            (id, journal_id, account_id, direction, amount, ledger_id, created_at)
-        VALUES ($1, $2, $3, $4, $5::bigint, $6, $7::timestamptz)
+            (id, journal_id, account_id, direction, amount, ledger_id, created_at,
+             tenant_id, organization_id)
+        VALUES ($1, $2, $3, $4, $5::bigint, $6, $7::timestamptz, $8, $9)
         "#,
     )
     .bind(next_entity_id()?)
@@ -1918,6 +1926,8 @@ async fn insert_transfer_ledger(
     .bind(format_amount_minor(amount))
     .bind(ledger_id)
     .bind(now)
+    .bind(tenant_id)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert transfer journal line", error))?;

@@ -160,6 +160,7 @@ pub struct OutboxDispatchItem {
     pub id: String,
     pub uuid: String,
     pub tenant_id: String,
+    pub organization_id: String,
     pub aggregate_type: String,
     pub aggregate_id: String,
     pub event_type: String,

@@ -4,7 +4,7 @@ use sdkwork_utils_rust::sha256_hash;
 use serde::Serialize;
 use sqlx::Executor;
 
-use super::{next_entity_id, next_entity_uuid, store_error};
+use super::{format_i64, next_entity_id, next_entity_uuid, store_error};
 
 pub const OUTBOX_STATUS_PENDING: &str = "PENDING";
 pub const OUTBOX_STATUS_PUBLISHED: &str = "PUBLISHED";
@@ -42,11 +42,13 @@ pub fn build_ledger_appended_outbox(
     journal_uuid: &str,
     ledger_entry_uuid: &str,
     account_uuid: &str,
+    organization_id: i64,
     command: &AppendLedgerEntryCommand,
 ) -> Result<(String, String, String), CommerceServiceError> {
     let event_key = format!(
-        "{}:{}:{}",
+        "{}:{}:{}:{}",
         command.tenant_id.trim(),
+        organization_id,
         command.idempotency_key.trim(),
         OUTBOX_EVENT_TYPE_LEDGER_APPENDED
     );
@@ -55,7 +57,7 @@ pub fn build_ledger_appended_outbox(
         ledger_entry_uuid: ledger_entry_uuid.to_owned(),
         account_uuid: account_uuid.to_owned(),
         tenant_id: command.tenant_id.trim().to_owned(),
-        organization_id: command.organization_id.clone(),
+        organization_id: Some(format_i64(organization_id)),
         owner_user_id: command.owner_user_id.trim().to_owned(),
         asset_type: command.asset_type.as_str().to_owned(),
         direction: command.direction.as_str().to_owned(),
@@ -70,11 +72,12 @@ pub fn build_ledger_appended_outbox(
 
 pub fn build_domain_outbox(
     tenant_id: i64,
+    organization_id: i64,
     event_type: &str,
     idempotency_key: &str,
     payload: &impl Serialize,
 ) -> Result<(String, String, String), CommerceServiceError> {
-    let event_key = format!("{tenant_id}:{idempotency_key}:{event_type}");
+    let event_key = format!("{tenant_id}:{organization_id}:{idempotency_key}:{event_type}");
     serialize_outbox_payload(&event_key, payload)
 }
 
@@ -94,6 +97,7 @@ pub struct OutboxEventInsert<'a> {
     pub event_key: &'a str,
     pub event_type: &'a str,
     pub now: &'a str,
+    pub organization_id: i64,
     pub payload: &'a str,
     pub payload_hash: &'a str,
     pub tenant_id: i64,
@@ -102,6 +106,7 @@ pub struct OutboxEventInsert<'a> {
 pub async fn emit_domain_outbox_postgres(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     aggregate_id: i64,
     event_type: &str,
     idempotency_key: &str,
@@ -109,7 +114,7 @@ pub async fn emit_domain_outbox_postgres(
     now: &str,
 ) -> Result<(), CommerceServiceError> {
     let (event_key, payload_json, payload_hash) =
-        build_domain_outbox(tenant_id, event_type, idempotency_key, payload)?;
+        build_domain_outbox(tenant_id, organization_id, event_type, idempotency_key, payload)?;
     insert_outbox_event_postgres(
         &mut **tx,
         OutboxEventInsert {
@@ -117,6 +122,7 @@ pub async fn emit_domain_outbox_postgres(
             event_key: &event_key,
             event_type,
             now,
+            organization_id,
             payload: &payload_json,
             payload_hash: &payload_hash,
             tenant_id,
@@ -135,9 +141,10 @@ where
     sqlx::query(
         r#"
         INSERT INTO acct_outbox_event
-            (id, uuid, tenant_id, aggregate_type, aggregate_id, event_type, event_version,
-             event_key, payload, payload_hash, status, retry_count, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, 0, $12::timestamptz, $13::timestamptz)
+            (id, uuid, tenant_id, organization_id, aggregate_type, aggregate_id, event_type,
+             event_version, event_key, payload, payload_hash, status, retry_count, created_at,
+             updated_at)
+        VALUES ($1, $2, $3, $14, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, 0, $12::timestamptz, $13::timestamptz)
         "#,
     )
     .bind(next_entity_id()?)
@@ -153,6 +160,7 @@ where
     .bind(OUTBOX_STATUS_PENDING)
     .bind(input.now)
     .bind(input.now)
+    .bind(input.organization_id)
     .execute(executor)
     .await
     .map_err(|error| store_error("failed to insert outbox event", error))?;

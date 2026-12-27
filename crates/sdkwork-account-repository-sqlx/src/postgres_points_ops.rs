@@ -169,6 +169,7 @@ impl crate::postgres_account::PostgresCommerceAccountStore {
         emit_domain_outbox_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             aggregate_id,
             OUTBOX_EVENT_TYPE_POINTS_LOTS_EXPIRED,
             &command.idempotency_key,
@@ -468,8 +469,8 @@ async fn expire_one_points_lot(
         r#"
         INSERT INTO acct_journal
             (id, uuid, tenant_id, business_type, business_no, request_no, idempotency_key,
-             status, trace_id, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+             status, trace_id, created_at, organization_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11)
         "#,
     )
     .bind(journal_id)
@@ -482,6 +483,7 @@ async fn expire_one_points_lot(
     .bind(ACCOUNT_STATUS_ACTIVE)
     .bind(&trace_id)
     .bind(now)
+    .bind(organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert expire journal", error))?;

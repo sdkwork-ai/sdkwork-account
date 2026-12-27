@@ -1536,8 +1536,8 @@ impl PostgresCommerceAccountStore {
             r#"
             INSERT INTO acct_journal
                 (id, uuid, tenant_id, business_type, business_no, request_no, idempotency_key,
-                 status, trace_id, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+                 status, trace_id, created_at, organization_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11)
             "#,
         )
         .bind(journal_id)
@@ -1550,6 +1550,7 @@ impl PostgresCommerceAccountStore {
         .bind(ACCOUNT_STATUS_ACTIVE)
         .bind(&trace_id)
         .bind(&now)
+        .bind(organization_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to insert journal", error))?;
@@ -1605,8 +1606,9 @@ impl PostgresCommerceAccountStore {
         sqlx::query(
             r#"
             INSERT INTO acct_journal_line
-                (id, journal_id, account_id, direction, amount, ledger_id, created_at)
-            VALUES ($1, $2, $3, $4, $5::bigint, $6, $7::timestamptz)
+                (id, journal_id, account_id, direction, amount, ledger_id, created_at,
+                 tenant_id, organization_id)
+            VALUES ($1, $2, $3, $4, $5::bigint, $6, $7::timestamptz, $8, $9)
             "#,
         )
         .bind(next_entity_id()?)
@@ -1616,6 +1618,8 @@ impl PostgresCommerceAccountStore {
         .bind(command.amount.as_str())
         .bind(ledger_id)
         .bind(&now)
+        .bind(tenant_id)
+        .bind(organization_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to insert journal line", error))?;
@@ -1710,6 +1714,7 @@ impl PostgresCommerceAccountStore {
                 journal_uuid: &journal_uuid,
                 ledger_uuid: &ledger_uuid,
                 now: &now,
+                organization_id,
                 tenant_id,
             },
         )
@@ -1952,6 +1957,7 @@ struct LedgerAppendedOutboxInput<'a> {
     journal_uuid: &'a str,
     ledger_uuid: &'a str,
     now: &'a str,
+    organization_id: i64,
     tenant_id: i64,
 }
 
@@ -1963,6 +1969,7 @@ async fn insert_ledger_appended_outbox(
         input.journal_uuid,
         input.ledger_uuid,
         input.account_uuid,
+        input.organization_id,
         input.command,
     )?;
     insert_outbox_event_postgres(
@@ -1972,6 +1979,7 @@ async fn insert_ledger_appended_outbox(
             event_key: &event_key,
             event_type: crate::store::outbox::OUTBOX_EVENT_TYPE_LEDGER_APPENDED,
             now: input.now,
+            organization_id: input.organization_id,
             payload: &payload,
             payload_hash: &payload_hash,
             tenant_id: input.tenant_id,

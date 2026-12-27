@@ -1306,8 +1306,8 @@ impl PostgresCommerceAccountStore {
             r#"
             INSERT INTO acct_journal
                 (id, uuid, tenant_id, business_type, business_no, request_no, idempotency_key,
-                 status, trace_id, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+                 status, trace_id, created_at, organization_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11)
             "#,
         )
         .bind(journal_id)
@@ -1320,6 +1320,7 @@ impl PostgresCommerceAccountStore {
         .bind(ACCOUNT_STATUS_ACTIVE)
         .bind(&trace_id)
         .bind(&now)
+        .bind(organization_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to insert token bank cap journal", error))?;
@@ -1490,6 +1491,7 @@ impl PostgresCommerceAccountStore {
         emit_domain_outbox_postgres(
             &mut tx,
             tenant_id,
+            organization_id,
             account.id,
             OUTBOX_EVENT_TYPE_TOKEN_BANK_LOTS_CAPPED,
             &command.idempotency_key,
@@ -1686,6 +1688,7 @@ impl PostgresCommerceAccountStore {
             emit_domain_outbox_postgres(
                 &mut tx,
                 tenant_id,
+                organization_id,
                 aggregate_id,
                 OUTBOX_EVENT_TYPE_TOKEN_BANK_LOTS_EXPIRED,
                 &command.idempotency_key,
@@ -1882,8 +1885,8 @@ async fn expire_one_token_bank_lot(
         r#"
         INSERT INTO acct_journal
             (id, uuid, tenant_id, business_type, business_no, request_no, idempotency_key,
-             status, trace_id, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+             status, trace_id, created_at, organization_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11)
         "#,
     )
     .bind(journal_id)
@@ -1896,6 +1899,7 @@ async fn expire_one_token_bank_lot(
     .bind(ACCOUNT_STATUS_ACTIVE)
     .bind(&trace_id)
     .bind(now)
+    .bind(account.organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert token bank expire journal", error))?;

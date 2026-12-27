@@ -54,9 +54,9 @@ pub async fn dispatch_pending_outbox_postgres(
             updated_at = $2
         FROM candidates AS c
         WHERE e.id = c.id
-        RETURNING e.id, e.uuid, e.tenant_id, e.aggregate_type, e.aggregate_id,
-                  e.event_type, e.event_version, e.event_key, e.payload::text,
-                  CAST(e.created_at AS TEXT) AS created_at
+        RETURNING e.id, e.uuid, e.tenant_id, e.organization_id, e.aggregate_type,
+                  e.aggregate_id, e.event_type, e.event_version, e.event_key,
+                  e.payload::text, CAST(e.created_at AS TEXT) AS created_at
         "#,
     )
     .bind(OUTBOX_STATUS_PENDING)
@@ -87,6 +87,9 @@ fn map_postgres_outbox_dispatch_row(
         id: format_i64(row.try_get::<i64, _>("id").unwrap_or_default()),
         uuid: row.try_get::<String, _>("uuid").unwrap_or_default(),
         tenant_id: format_i64(row.try_get::<i64, _>("tenant_id").unwrap_or_default()),
+        organization_id: format_i64(
+            row.try_get::<i64, _>("organization_id").unwrap_or_default(),
+        ),
         aggregate_type: row
             .try_get::<String, _>("aggregate_type")
             .unwrap_or_default(),

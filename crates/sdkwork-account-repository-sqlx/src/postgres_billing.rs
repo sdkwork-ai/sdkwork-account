@@ -25,8 +25,9 @@ impl PostgresCommerceBillingHistoryStore {
         let organization_id = org_id_from_option(query.organization_id.as_deref())?;
         let owner_id = parse_subject_i64("owner_user_id", &query.owner_user_id)?;
         let paging = resolve_list_sql_paging(query.page, query.page_size, query.cursor.as_deref())?;
+        let keyset_before = paging.keyset_before;
 
-        let rows = if let Some(cursor) = paging.keyset_before {
+        let rows = if let Some(cursor) = keyset_before {
             sqlx::query(sqlx::AssertSqlSafe(format!(
                 r#"
                 SELECT id, tenant_id, organization_id, owner_id, history_no, history_type,
@@ -93,7 +94,7 @@ impl PostgresCommerceBillingHistoryStore {
         // Count the filtered set separately from the ordered page projection;
         // keyset pages keep counting rows after the cursor, matching the old
         // window semantics.
-        let total_items = if let Some(cursor) = keyset_created_at {
+        let total_items = if let Some(cursor) = keyset_before {
             sqlx::query_scalar::<_, i64>(
                 r#"
                 SELECT COUNT(*)

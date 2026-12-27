@@ -8,7 +8,6 @@ use sdkwork_account_service::{
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceRequestHash, CommerceServiceError,
 };
-use sdkwork_utils_rust::sha256_hash;
 use sqlx::{Postgres, Row, Transaction};
 
 use crate::postgres_account::PostgresCommerceAccountStore;

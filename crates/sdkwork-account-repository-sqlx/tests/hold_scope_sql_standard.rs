@@ -19,7 +19,7 @@ fn hold_and_transfer_repository_sql_binds_exact_organization_scope() {
 fn hold_routes_use_verified_subject_organization_not_request_scope() {
     let router_source = include_str!("../../sdkwork-routes-account-backend-api/src/hold_router.rs")
         .replace("\r\n", "\n");
-    assert!(router_source.contains("resolved_hold_organization(&subject)"));
+    assert!(router_source.contains("resolved_hold_organization(iam_context.as_ref())"));
     assert!(router_source.contains("with_organization_id(organization_id)"));
     assert!(router_source.contains("ensure_requested_hold_organization"));
     assert!(

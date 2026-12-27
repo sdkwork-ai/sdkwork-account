@@ -1295,14 +1295,19 @@ async fn expire_one_expired_hold_postgres(
     let hold_amount = parse_amount_minor(hold_amount_text)?;
     let hold_row = sqlx::query(
         r#"
-        SELECT id, asset_code
-        FROM acct_hold
-        WHERE tenant_id = $1 AND uuid = $2
+        SELECT hold.id, hold.asset_code
+        FROM acct_hold hold
+        INNER JOIN acct_account account
+            ON account.id = hold.account_id
+           AND account.tenant_id = hold.tenant_id
+           AND account.organization_id = hold.organization_id
+        WHERE hold.tenant_id = $1 AND hold.uuid = $2 AND hold.account_id = $3
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
     .bind(hold_uuid)
+    .bind(account_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load expired hold for lot release", error))?

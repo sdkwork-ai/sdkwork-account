@@ -25,16 +25,13 @@ use crate::api_response::{
     map_service_error, success_created_item, success_item, unauthorized, validation,
 };
 use crate::subject::{
-    backend_runtime_subject_from_extension, ensure_backend_owner_user_allowed, AppRuntimeSubject,
+    backend_runtime_subject_from_extension, ensure_backend_owner_user_allowed,
+    resolved_backend_organization_scope,
 };
 
-fn resolved_hold_organization(subject: &AppRuntimeSubject) -> Result<&str, &'static str> {
-    subject
-        .organization_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or("authenticated runtime context organization scope is required")
+fn resolved_hold_organization(iam: Option<&IamAppContext>) -> Result<String, String> {
+    let context = iam.ok_or_else(|| "authenticated runtime context is required".to_owned())?;
+    resolved_backend_organization_scope(context)
 }
 
 fn ensure_requested_hold_organization(
@@ -404,10 +401,11 @@ async fn create_account_hold(
             "tenant_id must match authenticated runtime tenant",
         );
     }
-    let organization_id = match resolved_hold_organization(&subject) {
+    let organization_id = match resolved_hold_organization(iam_context.as_ref()) {
         Ok(value) => value,
         Err(message) => return validation(Some(&ctx), message),
     };
+    let organization_id = organization_id.as_str();
     if let Err(message) =
         ensure_requested_hold_organization(body.organization_id.as_deref(), organization_id)
     {
@@ -468,6 +466,9 @@ async fn settle_account_hold(
     axum::Json(body): axum::Json<SettleAccountHoldRequest>,
 ) -> Response {
     let ctx = request_context.0;
+    let iam_context = runtime_context
+        .as_ref()
+        .map(|Extension(context)| context.clone());
     let subject = match backend_runtime_subject_from_extension(runtime_context) {
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
@@ -478,10 +479,11 @@ async fn settle_account_hold(
             "tenant_id must match authenticated runtime tenant",
         );
     }
-    let organization_id = match resolved_hold_organization(&subject) {
+    let organization_id = match resolved_hold_organization(iam_context.as_ref()) {
         Ok(value) => value,
         Err(message) => return validation(Some(&ctx), message),
     };
+    let organization_id = organization_id.as_str();
     let command = match SettleAccountHoldCommand::new(
         body.tenant_id.trim(),
         hold_id.trim(),
@@ -513,6 +515,9 @@ async fn release_account_hold(
     axum::Json(body): axum::Json<ReleaseAccountHoldRequest>,
 ) -> Response {
     let ctx = request_context.0;
+    let iam_context = runtime_context
+        .as_ref()
+        .map(|Extension(context)| context.clone());
     let subject = match backend_runtime_subject_from_extension(runtime_context) {
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
@@ -523,10 +528,11 @@ async fn release_account_hold(
             "tenant_id must match authenticated runtime tenant",
         );
     }
-    let organization_id = match resolved_hold_organization(&subject) {
+    let organization_id = match resolved_hold_organization(iam_context.as_ref()) {
         Ok(value) => value,
         Err(message) => return validation(Some(&ctx), message),
     };
+    let organization_id = organization_id.as_str();
     let command = match ReleaseAccountHoldCommand::new(
         body.tenant_id.trim(),
         hold_id.trim(),
@@ -559,6 +565,9 @@ async fn expire_expired_holds(
     axum::Json(body): axum::Json<ExpireExpiredHoldsRequest>,
 ) -> Response {
     let ctx = request_context.0;
+    let iam_context = runtime_context
+        .as_ref()
+        .map(|Extension(context)| context.clone());
     let subject = match backend_runtime_subject_from_extension(runtime_context) {
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
@@ -569,10 +578,11 @@ async fn expire_expired_holds(
             "tenant_id must match authenticated runtime tenant",
         );
     }
-    let organization_id = match resolved_hold_organization(&subject) {
+    let organization_id = match resolved_hold_organization(iam_context.as_ref()) {
         Ok(value) => value,
         Err(message) => return validation(Some(&ctx), message),
     };
+    let organization_id = organization_id.as_str();
     if let Err(message) =
         ensure_requested_hold_organization(body.organization_id.as_deref(), organization_id)
     {
@@ -631,10 +641,11 @@ async fn create_account_transfer(
             "tenant_id must match authenticated runtime tenant",
         );
     }
-    let organization_id = match resolved_hold_organization(&subject) {
+    let organization_id = match resolved_hold_organization(iam_context.as_ref()) {
         Ok(value) => value,
         Err(message) => return validation(Some(&ctx), message),
     };
+    let organization_id = organization_id.as_str();
     if let Err(message) =
         ensure_requested_hold_organization(body.organization_id.as_deref(), organization_id)
     {

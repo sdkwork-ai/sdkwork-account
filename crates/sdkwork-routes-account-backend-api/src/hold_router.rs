@@ -24,7 +24,30 @@ use sqlx::PgPool;
 use crate::api_response::{
     map_service_error, success_created_item, success_item, unauthorized, validation,
 };
-use crate::subject::{backend_runtime_subject_from_extension, ensure_backend_owner_user_allowed};
+use crate::subject::{
+    backend_runtime_subject_from_extension, ensure_backend_owner_user_allowed, AppRuntimeSubject,
+};
+
+fn resolved_hold_organization(subject: &AppRuntimeSubject) -> Result<&str, &'static str> {
+    subject
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or("authenticated runtime context organization scope is required")
+}
+
+fn ensure_requested_hold_organization(
+    requested: Option<&str>,
+    resolved: &str,
+) -> Result<(), &'static str> {
+    if let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) {
+        if requested != resolved {
+            return Err("organization_id must match authenticated runtime organization");
+        }
+    }
+    Ok(())
+}
 
 pub type CommerceHoldWriteFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
@@ -381,6 +404,15 @@ async fn create_account_hold(
             "tenant_id must match authenticated runtime tenant",
         );
     }
+    let organization_id = match resolved_hold_organization(&subject) {
+        Ok(value) => value,
+        Err(message) => return validation(Some(&ctx), message),
+    };
+    if let Err(message) =
+        ensure_requested_hold_organization(body.organization_id.as_deref(), organization_id)
+    {
+        return validation(Some(&ctx), message);
+    }
     if let Some(iam) = iam_context.as_ref() {
         if let Err(message) = ensure_backend_owner_user_allowed(iam, body.owner_user_id.trim()) {
             return validation(Some(&ctx), message);
@@ -397,7 +429,7 @@ async fn create_account_hold(
         };
     let mut command = match CreateAccountHoldCommand::new(
         body.tenant_id.trim(),
-        body.organization_id.as_deref(),
+        Some(organization_id),
         body.account_id.as_deref().unwrap_or(""),
         body.owner_user_id.trim(),
         asset_type,
@@ -446,6 +478,10 @@ async fn settle_account_hold(
             "tenant_id must match authenticated runtime tenant",
         );
     }
+    let organization_id = match resolved_hold_organization(&subject) {
+        Ok(value) => value,
+        Err(message) => return validation(Some(&ctx), message),
+    };
     let command = match SettleAccountHoldCommand::new(
         body.tenant_id.trim(),
         hold_id.trim(),
@@ -453,7 +489,9 @@ async fn settle_account_hold(
         body.transaction_no.trim(),
         body.request_no.trim(),
         body.idempotency_key.trim(),
-    ) {
+    )
+    .and_then(|command| command.with_organization_id(organization_id))
+    {
         Ok(command) => command,
         Err(error) => return map_service_error(Some(&ctx), error),
     };
@@ -484,13 +522,19 @@ async fn release_account_hold(
             Some(&ctx),
             "tenant_id must match authenticated runtime tenant",
         );
+    }
+    let organization_id = match resolved_hold_organization(&subject) {
+        Ok(value) => value,
+        Err(message) => return validation(Some(&ctx), message),
     };
     let command = match ReleaseAccountHoldCommand::new(
         body.tenant_id.trim(),
         hold_id.trim(),
         body.request_no.trim(),
         body.idempotency_key.trim(),
-    ) {
+    )
+    .and_then(|command| command.with_organization_id(organization_id))
+    {
         Ok(command) => command,
         Err(error) => return map_service_error(Some(&ctx), error),
     };
@@ -525,9 +569,18 @@ async fn expire_expired_holds(
             "tenant_id must match authenticated runtime tenant",
         );
     }
+    let organization_id = match resolved_hold_organization(&subject) {
+        Ok(value) => value,
+        Err(message) => return validation(Some(&ctx), message),
+    };
+    if let Err(message) =
+        ensure_requested_hold_organization(body.organization_id.as_deref(), organization_id)
+    {
+        return validation(Some(&ctx), message);
+    }
     let command = match ExpireExpiredHoldsCommand::new(
         body.tenant_id.trim(),
-        body.organization_id.as_deref(),
+        Some(organization_id),
         body.owner_user_id.as_deref(),
         body.account_id.as_deref(),
         body.request_no.trim(),
@@ -578,6 +631,15 @@ async fn create_account_transfer(
             "tenant_id must match authenticated runtime tenant",
         );
     }
+    let organization_id = match resolved_hold_organization(&subject) {
+        Ok(value) => value,
+        Err(message) => return validation(Some(&ctx), message),
+    };
+    if let Err(message) =
+        ensure_requested_hold_organization(body.organization_id.as_deref(), organization_id)
+    {
+        return validation(Some(&ctx), message);
+    }
     if let Some(iam) = iam_context.as_ref() {
         if let Err(message) = ensure_backend_owner_user_allowed(iam, body.owner_user_id.trim()) {
             return validation(Some(&ctx), message);
@@ -594,7 +656,7 @@ async fn create_account_transfer(
         };
     let command = match CreateAccountTransferCommand::new(
         body.tenant_id.trim(),
-        body.organization_id.as_deref(),
+        Some(organization_id),
         body.from_account_id.trim(),
         body.to_account_id.trim(),
         body.owner_user_id.trim(),

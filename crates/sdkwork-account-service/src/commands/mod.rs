@@ -131,6 +131,9 @@ impl CreateAccountHoldCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SettleAccountHoldCommand {
     pub tenant_id: String,
+    /// Verified organization scope of the caller, bound to the exact hold and
+    /// account rows being captured.
+    pub organization_id: Option<String>,
     pub hold_id: String,
     pub business_type: String,
     pub transaction_no: String,
@@ -145,6 +148,9 @@ pub struct SettleAccountHoldCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReleaseAccountHoldCommand {
     pub tenant_id: String,
+    /// Verified organization scope of the caller, bound to the exact hold and
+    /// account rows being released.
+    pub organization_id: Option<String>,
     pub hold_id: String,
     pub request_no: String,
     pub idempotency_key: String,
@@ -213,6 +219,7 @@ impl SettleAccountHoldCommand {
     ) -> Result<Self, CommerceServiceError> {
         Ok(Self {
             tenant_id: required_text("tenant_id", tenant_id)?,
+            organization_id: None,
             hold_id: required_text("hold_id", hold_id)?,
             business_type: required_text("business_type", business_type)?,
             transaction_no: required_text("transaction_no", transaction_no)?,
@@ -220,6 +227,11 @@ impl SettleAccountHoldCommand {
             idempotency_key: required_text("idempotency_key", idempotency_key)?,
             settled_amount: None,
         })
+    }
+
+    pub fn with_organization_id(mut self, organization_id: &str) -> Result<Self, CommerceServiceError> {
+        self.organization_id = Some(required_text("organization_id", organization_id)?);
+        Ok(self)
     }
 
     /// Captures only `settled_amount` from the hold and returns the remainder to
@@ -244,10 +256,16 @@ impl ReleaseAccountHoldCommand {
     ) -> Result<Self, CommerceServiceError> {
         Ok(Self {
             tenant_id: required_text("tenant_id", tenant_id)?,
+            organization_id: None,
             hold_id: required_text("hold_id", hold_id)?,
             request_no: required_text("request_no", request_no)?,
             idempotency_key: required_text("idempotency_key", idempotency_key)?,
         })
+    }
+
+    pub fn with_organization_id(mut self, organization_id: &str) -> Result<Self, CommerceServiceError> {
+        self.organization_id = Some(required_text("organization_id", organization_id)?);
+        Ok(self)
     }
 }
 

@@ -119,6 +119,7 @@ async fn settlement_charges_allowance_credit_before_the_wallet() {
         .settle_account_hold(
             SettleAccountHoldCommand {
                 tenant_id: TENANT_ID.to_string(),
+                organization_id: None,
                 hold_id: hold_uuid.clone(),
                 business_type: "gateway_invocation_billing".to_owned(),
                 transaction_no: format!("{hold_uuid}-settle"),

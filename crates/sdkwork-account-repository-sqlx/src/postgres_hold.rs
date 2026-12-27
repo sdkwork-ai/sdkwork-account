@@ -55,6 +55,7 @@ impl PostgresCommerceAccountStore {
         if let Some(replayed) = try_replay_hold_mutation(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_CREATE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -177,7 +178,7 @@ impl PostgresCommerceAccountStore {
             .await?;
         }
 
-        let hold = load_hold_by_uuid(&mut tx, tenant_id, &hold_uuid).await?;
+        let hold = load_hold_by_uuid(&mut tx, tenant_id, organization_id, &hold_uuid).await?;
         complete_idempotency_scoped(
             &mut tx,
             tenant_id,
@@ -229,10 +230,12 @@ impl PostgresCommerceAccountStore {
             .map_err(|error| store_error("failed to begin hold release transaction", error))?;
         let now = Utc::now().to_rfc3339();
         let tenant_id = parse_subject_i64("tenant_id", &command.tenant_id)?;
+        let organization_id = org_id_from_option(command.organization_id.as_deref())?;
 
         if let Some(replayed) = try_replay_hold_mutation(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_RELEASE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -256,7 +259,8 @@ impl PostgresCommerceAccountStore {
         )
         .await?;
 
-        let hold = load_hold_by_uuid(&mut tx, tenant_id, &command.hold_id).await?;
+        let hold =
+            load_hold_by_uuid(&mut tx, tenant_id, organization_id, &command.hold_id).await?;
         if hold.status != "held" {
             return Err(CommerceServiceError::invalid_state(
                 "hold is not in held status",
@@ -339,7 +343,7 @@ impl PostgresCommerceAccountStore {
             apply_token_bank_reservation_plan(&mut tx, tenant_id, &now, plan).await?;
         }
 
-        let hold = load_hold_by_uuid(&mut tx, tenant_id, &command.hold_id).await?;
+        let hold = load_hold_by_uuid(&mut tx, tenant_id, organization_id, &command.hold_id).await?;
         complete_idempotency_scoped(
             &mut tx,
             tenant_id,
@@ -418,10 +422,12 @@ impl PostgresCommerceAccountStore {
             .map_err(|error| store_error("failed to begin hold settle transaction", error))?;
         let now = Utc::now().to_rfc3339();
         let tenant_id = parse_subject_i64("tenant_id", &command.tenant_id)?;
+        let organization_id = org_id_from_option(command.organization_id.as_deref())?;
 
         if let Some(replayed) = try_replay_hold_mutation(
             &mut tx,
             tenant_id,
+            organization_id,
             HOLD_SETTLE_SCOPE,
             &command.idempotency_key,
             request_hash.as_str(),
@@ -445,7 +451,8 @@ impl PostgresCommerceAccountStore {
         )
         .await?;
 
-        let hold = load_hold_by_uuid(&mut tx, tenant_id, &command.hold_id).await?;
+        let hold =
+            load_hold_by_uuid(&mut tx, tenant_id, organization_id, &command.hold_id).await?;
         if hold.status != "held" {
             return Err(CommerceServiceError::invalid_state(
                 "hold is not in held status",
@@ -568,7 +575,7 @@ impl PostgresCommerceAccountStore {
         .await
         .map_err(|error| store_error("failed to settle account hold", error))?;
 
-        let hold = load_hold_by_uuid(&mut tx, tenant_id, &command.hold_id).await?;
+        let hold = load_hold_by_uuid(&mut tx, tenant_id, organization_id, &command.hold_id).await?;
         complete_idempotency_scoped(
             &mut tx,
             tenant_id,
@@ -754,8 +761,13 @@ impl PostgresCommerceAccountStore {
                 Utc::now(),
             )? {
                 crate::store::IdempotencyRecordAction::Replay => {
-                    let replayed =
-                        load_transfer_replay(&mut tx, tenant_id, &command.idempotency_key).await?;
+                    let replayed = load_transfer_replay(
+                        &mut tx,
+                        tenant_id,
+                        organization_id,
+                        &command.idempotency_key,
+                    )
+                    .await?;
                     tx.commit()
                         .await
                         .map_err(|error| store_error("failed to commit transfer replay", error))?;
@@ -788,6 +800,13 @@ impl PostgresCommerceAccountStore {
 
         let mut from_account = load_account_by_internal_id(&mut tx, tenant_id, from_id).await?;
         let to_account = load_account_by_internal_id(&mut tx, tenant_id, to_id).await?;
+        if from_account.organization_id != organization_id
+            || to_account.organization_id != organization_id
+        {
+            return Err(CommerceServiceError::not_found(
+                "transfer accounts must belong to the authenticated organization scope",
+            ));
+        }
         let owner_id = parse_subject_i64("owner_user_id", &command.owner_user_id)?;
         validate_transfer_account_pair(
             from_account.organization_id,
@@ -2054,6 +2073,7 @@ async fn update_account_balances(
 async fn load_hold_by_uuid(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     hold_uuid: &str,
 ) -> Result<AccountHoldItem, CommerceServiceError> {
     let row = sqlx::query(
@@ -2063,11 +2083,12 @@ async fn load_hold_by_uuid(
                source_id, request_no, idempotency_key, expires_at, settled_at, released_at,
                version, created_at, updated_at
         FROM acct_hold
-        WHERE tenant_id = $1 AND uuid = $2
+        WHERE tenant_id = $1 AND organization_id = $2 AND uuid = $3
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
+    .bind(organization_id)
     .bind(hold_uuid.trim())
     .fetch_optional(&mut **tx)
     .await
@@ -2158,6 +2179,7 @@ fn map_transfer_row(
 async fn try_replay_hold_mutation(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     scope: &str,
     idempotency_key: &str,
     request_hash: &str,
@@ -2212,13 +2234,18 @@ async fn try_replay_hold_mutation(
         .ok_or_else(|| {
             CommerceServiceError::storage("hold idempotency snapshot missing holdUuid")
         })?;
-    let hold = load_hold_by_uuid(tx, tenant_id, hold_uuid).await?;
+    let hold = load_hold_by_uuid(tx, tenant_id, organization_id, hold_uuid).await?;
     let account = load_account_by_internal_id(
         tx,
         tenant_id,
         parse_subject_i64("account_id", &hold.account_id)?,
     )
     .await?;
+    if account.organization_id != organization_id {
+        return Err(CommerceServiceError::not_found(
+            "hold replay account does not match the authenticated organization scope",
+        ));
+    }
     Ok(Some(HoldMutationOutcome {
         hold,
         account: account.to_wallet_item()?,
@@ -2230,6 +2257,7 @@ async fn try_replay_hold_mutation(
 async fn load_transfer_replay(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     idempotency_key: &str,
 ) -> Result<TransferMutationOutcome, CommerceServiceError> {
     let row = sqlx::query(
@@ -2238,11 +2266,12 @@ async fn load_transfer_replay(
                amount, status, business_type, business_no, request_no, idempotency_key,
                journal_id, trace_id, created_at
         FROM acct_transfer
-        WHERE tenant_id = $1 AND idempotency_key = $2
+        WHERE tenant_id = $1 AND organization_id = $2 AND idempotency_key = $3
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
+    .bind(organization_id)
     .bind(idempotency_key)
     .fetch_optional(&mut **tx)
     .await

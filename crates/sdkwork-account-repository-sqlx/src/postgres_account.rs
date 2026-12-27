@@ -11,7 +11,7 @@ use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceMoney, CommercePoints,
     CommerceRequestHash, CommerceServiceError,
 };
-use sdkwork_utils_rust::{sha256_hash, LIST_TOTAL_SQL_COLUMN};
+use sdkwork_utils_rust::sha256_hash;
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction};
 
 use crate::postgres_token_bank_lots::{
@@ -855,8 +855,7 @@ impl PostgresCommerceAccountStore {
                 r#"
                 SELECT id, uuid, account_id, tenant_id, organization_id, owner_id, asset_code,
                        direction, amount, balance_before, balance_after, business_type, business_no,
-                       request_no, idempotency_key, created_at,
-                       COUNT(*) OVER() AS {LIST_TOTAL_SQL_COLUMN}
+                       request_no, idempotency_key, created_at
                 FROM acct_ledger_entry
                 WHERE tenant_id = $1
                   AND organization_id = $2
@@ -886,8 +885,7 @@ impl PostgresCommerceAccountStore {
                 r#"
                 SELECT id, uuid, account_id, tenant_id, organization_id, owner_id, asset_code,
                        direction, amount, balance_before, balance_after, business_type, business_no,
-                       request_no, idempotency_key, created_at,
-                       COUNT(*) OVER() AS {LIST_TOTAL_SQL_COLUMN}
+                       request_no, idempotency_key, created_at
                 FROM acct_ledger_entry
                 WHERE tenant_id = $1
                   AND organization_id = $2
@@ -914,10 +912,54 @@ impl PostgresCommerceAccountStore {
         }
         .map_err(|error| store_error("failed to list wallet transactions", error))?;
 
-        let total_items = rows
-            .first()
-            .map(|row| integer_cell(row, LIST_TOTAL_SQL_COLUMN))
-            .unwrap_or(0);
+        let owner_type_value = query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER);
+        let total_items = if let Some(cursor) = keyset_created_at {
+            sqlx::query_scalar::<_, i64>(
+                r#"
+                SELECT COUNT(*)
+                FROM acct_ledger_entry
+                WHERE tenant_id = $1
+                  AND organization_id = $2
+                  AND owner_type = $3
+                  AND owner_id = $4
+                  AND ($5 IS NULL OR account_id = $5)
+                  AND ($6 IS NULL OR asset_code = $6)
+                  AND created_at < $7
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id)
+            .bind(owner_type_value)
+            .bind(owner_id)
+            .bind(account_id)
+            .bind(asset_code)
+            .bind(cursor)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to count wallet transactions", error))?
+        } else {
+            sqlx::query_scalar::<_, i64>(
+                r#"
+                SELECT COUNT(*)
+                FROM acct_ledger_entry
+                WHERE tenant_id = $1
+                  AND organization_id = $2
+                  AND owner_type = $3
+                  AND owner_id = $4
+                  AND ($5 IS NULL OR account_id = $5)
+                  AND ($6 IS NULL OR asset_code = $6)
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id)
+            .bind(owner_type_value)
+            .bind(owner_id)
+            .bind(account_id)
+            .bind(asset_code)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to count wallet transactions", error))?
+        };
         let items: Result<Vec<_>, _> = rows.iter().map(map_wallet_transaction).collect();
         Ok(finalize_list_page(
             items?,
@@ -1172,8 +1214,7 @@ impl PostgresCommerceAccountStore {
             r#"
             SELECT lot.id, lot.uuid, lot.account_id, lot.granted_amount, lot.remaining_amount,
                    lot.source_type, lot.source_id, lot.expires_at, lot.status,
-                   lot.created_at, lot.updated_at,
-                   COUNT(*) OVER() AS {LIST_TOTAL_SQL_COLUMN}
+                   lot.created_at, lot.updated_at
             FROM acct_points_lot lot
             INNER JOIN acct_account account
                 ON account.id = lot.account_id
@@ -1203,10 +1244,28 @@ impl PostgresCommerceAccountStore {
         .await
         .map_err(|error| store_error("failed to list points lots", error))?;
 
-        let total_items = rows
-            .first()
-            .map(|row| integer_cell(row, LIST_TOTAL_SQL_COLUMN))
-            .unwrap_or(0);
+        let total_items = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT COUNT(*)
+            FROM acct_points_lot lot
+            INNER JOIN acct_account account
+                ON account.id = lot.account_id
+               AND account.tenant_id = lot.tenant_id
+            WHERE lot.tenant_id = $1
+              AND account.organization_id = $2
+              AND account.owner_type = $3
+              AND account.owner_id = $4
+              AND account.asset_code = $5
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
+        .bind(owner_id)
+        .bind(asset_code_from_type(&CommerceAccountAssetType::Points))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to count points lots", error))?;
         let items: Result<Vec<_>, _> = rows.iter().map(map_points_lot).collect();
         Ok(finalize_list_page(
             items?,

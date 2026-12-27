@@ -47,7 +47,7 @@ pub fn resolve_list_sql_paging(
     })
 }
 
-/// Truncates a limit+1 result set and preserves total count from `COUNT(*) OVER()`.
+/// Truncates a limit+1 result set and preserves the separately counted total.
 pub fn finalize_list_page<T>(
     mut items: Vec<T>,
     page_size: i64,

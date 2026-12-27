@@ -8,7 +8,7 @@ use sdkwork_account_service::{
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceRequestHash, CommerceServiceError,
 };
-use sdkwork_utils_rust::LIST_TOTAL_SQL_COLUMN;
+use sdkwork_utils_rust::sha256_hash;
 use sqlx::{Postgres, Row, Transaction};
 
 use crate::postgres_account::PostgresCommerceAccountStore;
@@ -645,8 +645,7 @@ impl PostgresCommerceAccountStore {
                    hold.released_amount, hold.status, hold.business_type, hold.business_no,
                    hold.source_type, hold.source_id, hold.request_no, hold.idempotency_key,
                    hold.expires_at, hold.settled_at, hold.released_at, hold.version,
-                   hold.created_at, hold.updated_at,
-                   COUNT(*) OVER() AS {LIST_TOTAL_SQL_COLUMN}
+                   hold.created_at, hold.updated_at
             FROM acct_hold hold
             WHERE hold.tenant_id = $1
               AND hold.organization_id = $2
@@ -655,7 +654,7 @@ impl PostgresCommerceAccountStore {
               AND ($5 IS NULL OR hold.account_id = $6)
               AND ($7 IS NULL OR hold.asset_code = $8)
               AND ($9 IS NULL OR hold.status = $10)
-            ORDER BY hold.created_at DESC
+            ORDER BY hold.created_at DESC, hold.id DESC
             LIMIT $11 OFFSET $12
             "#
         )))
@@ -675,10 +674,29 @@ impl PostgresCommerceAccountStore {
         .await
         .map_err(|error| store_error("failed to list account holds", error))?;
 
-        let total_items = rows
-            .first()
-            .map(|row| integer_cell(row, LIST_TOTAL_SQL_COLUMN))
-            .unwrap_or(0);
+        let total_items = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT COUNT(*)
+            FROM acct_hold hold
+            WHERE hold.tenant_id = $1
+              AND hold.organization_id = $2
+              AND hold.owner_type = $3
+              AND hold.owner_id = $4
+              AND ($5 IS NULL OR hold.account_id = $5)
+              AND ($6 IS NULL OR hold.asset_code = $6)
+              AND ($7 IS NULL OR hold.status = $7)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
+        .bind(owner_id)
+        .bind(account_id)
+        .bind(asset_code.as_deref())
+        .bind(status)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to count account holds", error))?;
         let items: Result<Vec<_>, _> = rows.iter().map(map_hold_row).collect();
         Ok(finalize_list_page(
             items?,

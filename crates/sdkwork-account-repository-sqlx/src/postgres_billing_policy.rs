@@ -124,8 +124,7 @@ impl PostgresBillingPolicyStore {
 
         let sql = format!(
             r#"
-            SELECT {POLICY_COLUMNS},
-                   COUNT(*) OVER() AS total_rows
+            SELECT {POLICY_COLUMNS}
             FROM acct_billing_policy
             WHERE tenant_id = $1
               AND organization_id = $2
@@ -146,10 +145,26 @@ impl PostgresBillingPolicyStore {
             .fetch_all(&self.pool)
             .await
             .map_err(|error| store_error("failed to list billing policies", error))?;
-        let total_items = rows
-            .first()
-            .map(|row| row.try_get::<i64, _>("total_rows").unwrap_or(0))
-            .unwrap_or(0);
+        // Count the filtered set separately from the ordered page projection.
+        let total_items = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT COUNT(*)
+            FROM acct_billing_policy
+            WHERE tenant_id = $1
+              AND organization_id = $2
+              AND deleted_at IS NULL
+              AND ($3::smallint IS NULL OR scope_type = $3)
+              AND ($4::smallint IS NULL OR status = $4)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(query.scope_type)
+        .bind(query.status)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to count billing policies", error))?;
+
         let items = rows
             .iter()
             .map(billing_policy_row)

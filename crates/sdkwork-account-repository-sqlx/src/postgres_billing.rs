@@ -1,9 +1,7 @@
 use sdkwork_account_service::{BillingHistoryItem, BillingHistoryListQuery, StoreListPage};
 use sdkwork_contract_service::CommerceServiceError;
-use sdkwork_utils_rust::LIST_TOTAL_SQL_COLUMN;
 use sqlx::{PgPool, Row};
 
-use crate::postgres_account::integer_cell;
 use crate::store::{
     finalize_list_page, format_i64, optional_org_string, org_id_from_option, parse_subject_i64,
     resolve_list_sql_paging, store_error, OWNER_TYPE_USER,
@@ -36,8 +34,7 @@ impl PostgresCommerceBillingHistoryStore {
                        CAST(amount AS TEXT) AS amount,
                        currency_code, points_delta, status, title, reference_no, source_type,
                        source_id, related_order_id, related_order_no, payment_method,
-                       CAST(occurred_at AS TEXT) AS occurred_at,
-                       COUNT(*) OVER() AS {LIST_TOTAL_SQL_COLUMN}
+                       CAST(occurred_at AS TEXT) AS occurred_at
                 FROM acct_billing_history
                 WHERE tenant_id = $1
                   AND organization_id = $2
@@ -68,8 +65,7 @@ impl PostgresCommerceBillingHistoryStore {
                        CAST(amount AS TEXT) AS amount,
                        currency_code, points_delta, status, title, reference_no, source_type,
                        source_id, related_order_id, related_order_no, payment_method,
-                       CAST(occurred_at AS TEXT) AS occurred_at,
-                       COUNT(*) OVER() AS {LIST_TOTAL_SQL_COLUMN}
+                       CAST(occurred_at AS TEXT) AS occurred_at
                 FROM acct_billing_history
                 WHERE tenant_id = $1
                   AND organization_id = $2
@@ -94,10 +90,56 @@ impl PostgresCommerceBillingHistoryStore {
         }
         .map_err(|error| store_error("failed to list billing history", error))?;
 
-        let total_items = rows
-            .first()
-            .map(|row| integer_cell(row, LIST_TOTAL_SQL_COLUMN))
-            .unwrap_or(0);
+        // Count the filtered set separately from the ordered page projection;
+        // keyset pages keep counting rows after the cursor, matching the old
+        // window semantics.
+        let total_items = if let Some(cursor) = keyset_created_at {
+            sqlx::query_scalar::<_, i64>(
+                r#"
+                SELECT COUNT(*)
+                FROM acct_billing_history
+                WHERE tenant_id = $1
+                  AND organization_id = $2
+                  AND owner_type = $3
+                  AND owner_id = $4
+                  AND ($5::text IS NULL OR history_type = $5)
+                  AND ($6::text IS NULL OR CAST(status AS TEXT) = $6)
+                  AND occurred_at < $7
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id)
+            .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
+            .bind(owner_id)
+            .bind(query.history_type.as_deref())
+            .bind(query.status.as_deref())
+            .bind(cursor)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to count billing history", error))?
+        } else {
+            sqlx::query_scalar::<_, i64>(
+                r#"
+                SELECT COUNT(*)
+                FROM acct_billing_history
+                WHERE tenant_id = $1
+                  AND organization_id = $2
+                  AND owner_type = $3
+                  AND owner_id = $4
+                  AND ($5::text IS NULL OR history_type = $5)
+                  AND ($6::text IS NULL OR CAST(status AS TEXT) = $6)
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id)
+            .bind(query.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
+            .bind(owner_id)
+            .bind(query.history_type.as_deref())
+            .bind(query.status.as_deref())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to count billing history", error))?
+        };
         let items: Result<Vec<_>, _> = rows.iter().map(map_billing_history_item).collect();
         Ok(finalize_list_page(
             items?,

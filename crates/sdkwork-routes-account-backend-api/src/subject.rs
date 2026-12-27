@@ -26,12 +26,33 @@ pub(crate) fn backend_runtime_subject_from_iam(
     Ok(BackendRuntimeSubject { tenant_id })
 }
 
+/// Resolves the organization scope from the verified IAM context.
+///
+/// Organization logins must carry a resolved organization id; a missing scope
+/// fails closed instead of collapsing to the tenant-global sentinel `0`.
+pub(crate) fn resolved_backend_organization_scope(
+    context: &IamAppContext,
+) -> Result<String, String> {
+    if context.login_scope == LoginScope::Organization {
+        let organization = context
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "0")
+            .ok_or_else(|| {
+                "organization login requires a resolved organization scope".to_owned()
+            })?;
+        return Ok(normalize_resolved_organization_scope(Some(organization)));
+    }
+    Ok("0".to_owned())
+}
+
 /// Ensures organization-scoped ledger writes stay inside the authenticated organization.
 pub(crate) fn ensure_backend_organization_allowed(
     context: &IamAppContext,
     organization_id: &str,
 ) -> Result<(), String> {
-    let expected = normalize_resolved_organization_scope(context.organization_id.as_deref());
+    let expected = resolved_backend_organization_scope(context)?;
     if organization_id.trim() != expected {
         return Err("organization_id must match authenticated runtime organization".to_owned());
     }
@@ -120,5 +141,19 @@ mod tests {
         let error =
             ensure_backend_owner_user_allowed(&context, "user-99").expect_err("cross-user blocked");
         assert!(error.contains("owner_user_id"));
+    }
+
+    #[test]
+    fn organization_scope_without_organization_fails_closed() {
+        let context = context_with_scope(LoginScope::Organization, "service-bot");
+        let error = super::resolved_backend_organization_scope(&context)
+            .expect_err("organization login requires resolved organization scope");
+        assert!(error.contains("organization scope"));
+        assert!(ensure_backend_organization_allowed(&context, "0").is_err());
+        let tenant_context = context_with_scope(LoginScope::Tenant, "user-42");
+        assert_eq!(
+            super::resolved_backend_organization_scope(&tenant_context).expect("tenant scope"),
+            "0"
+        );
     }
 }

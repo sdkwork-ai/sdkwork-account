@@ -1499,13 +1499,13 @@ impl PostgresCommerceAccountStore {
         .bind(ledger_id)
         .bind(&ledger_uuid)
         .bind(tenant_id)
-        .bind(organization_id)
+        .bind(account.organization_id)
         .bind(account.id)
         .bind(journal_id)
-        .bind(command.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER))
-        .bind(owner_id)
-        .bind(asset_code_from_type(&command.asset_type))
-        .bind(currency_code_for_command(&command))
+        .bind(&account.owner_type)
+        .bind(account.owner_id)
+        .bind(asset_code_from_type(&account.asset_type))
+        .bind(&account.currency_code)
         .bind(entry_type)
         // `acct_ledger_entry.direction` is constrained to uppercase labels.
         .bind(entry_type)
@@ -1994,11 +1994,23 @@ async fn load_or_create_account_for_append(
     now: &str,
 ) -> Result<StoredAccount, CommerceServiceError> {
     if let Some(account_id) = parse_optional_account_id(&command.account_id)? {
-        if let Some(account) =
-            load_account_by_id(tx, tenant_id, organization_id, owner_id, account_id).await?
+        let account = load_account_by_id(tx, tenant_id, organization_id, owner_id, account_id)
+            .await?
+            .ok_or_else(|| {
+                CommerceServiceError::not_found("account was not found for the resolved owner scope")
+            })?;
+        let expected_owner_type = command.owner_type.as_deref().unwrap_or(OWNER_TYPE_USER);
+        let expected_asset_code = asset_code_from_type(&command.asset_type);
+        let expected_currency_code = currency_code_for_command(command);
+        if account.owner_type != expected_owner_type
+            || asset_code_from_type(&account.asset_type) != expected_asset_code
+            || account.currency_code != expected_currency_code
         {
-            return Ok(account);
+            return Err(CommerceServiceError::conflict(
+                "account_id does not match the resolved owner, asset, or currency",
+            ));
         }
+        return Ok(account);
     }
 
     if let Some(account) =

@@ -28,7 +28,7 @@ use crate::api_response::{
 };
 use crate::subject::{
     backend_runtime_subject_from_extension, ensure_backend_organization_allowed,
-    ensure_backend_owner_user_allowed,
+    ensure_backend_owner_user_allowed, resolved_backend_organization_scope,
 };
 
 pub type CommerceLedgerWriteFuture<'a, T> =
@@ -451,6 +451,26 @@ async fn create_wallet_adjustment_with_asset(
             return validation(Some(&ctx), message);
         }
     }
+    let iam = match iam_context.as_ref() {
+        Some(context) => context,
+        None => return unauthorized(Some(&ctx), "authenticated runtime context is required"),
+    };
+    let resolved_organization_id = match resolved_backend_organization_scope(iam) {
+        Ok(scope) => scope,
+        Err(message) => return validation(Some(&ctx), message),
+    };
+    if let Some(requested_organization_id) = body
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Err(message) =
+            ensure_backend_organization_allowed(iam, requested_organization_id)
+        {
+            return validation(Some(&ctx), message);
+        }
+    }
 
     body.asset_type = asset_type.as_str().to_owned();
     let direction = match parse_direction(body.direction.trim()) {
@@ -464,7 +484,7 @@ async fn create_wallet_adjustment_with_asset(
 
     let mut command = match AppendLedgerEntryCommand::with_options(
         body.tenant_id.trim(),
-        body.organization_id.as_deref(),
+        Some(resolved_organization_id.as_str()),
         body.account_id.as_deref().unwrap_or(""),
         body.owner_user_id.trim(),
         asset_type,
@@ -481,14 +501,6 @@ async fn create_wallet_adjustment_with_asset(
         Ok(command) => command,
         Err(error) => return map_service_error(Some(&ctx), error),
     };
-    if body.fencing_key.is_some() {
-        if let Some(iam) = iam_context.as_ref() {
-            let organization_id = body.organization_id.as_deref().unwrap_or("0");
-            if let Err(message) = ensure_backend_organization_allowed(iam, organization_id) {
-                return validation(Some(&ctx), message);
-            }
-        }
-    }
     if let (Some(key), Some(resource_id)) = (
         body.fencing_key.as_deref(),
         body.fence_resource_id.as_deref(),
@@ -600,6 +612,9 @@ async fn expire_points_lots(
     body: axum::Json<ExpirePointsLotsRequest>,
 ) -> Response {
     let ctx = request_context.0;
+    let iam_context = runtime_context
+        .as_ref()
+        .map(|Extension(context)| context.clone());
     let subject = match backend_runtime_subject_from_extension(runtime_context) {
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
@@ -611,10 +626,40 @@ async fn expire_points_lots(
             "tenant_id must match authenticated runtime tenant",
         );
     }
+    let iam = match iam_context.as_ref() {
+        Some(context) => context,
+        None => return unauthorized(Some(&ctx), "authenticated runtime context is required"),
+    };
+    let resolved_organization_id = match resolved_backend_organization_scope(iam) {
+        Ok(scope) => scope,
+        Err(message) => return validation(Some(&ctx), message),
+    };
+    if let Some(requested_organization_id) = body
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Err(message) =
+            ensure_backend_organization_allowed(iam, requested_organization_id)
+        {
+            return validation(Some(&ctx), message);
+        }
+    }
+    if let Some(owner_user_id) = body
+        .owner_user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Err(message) = ensure_backend_owner_user_allowed(iam, owner_user_id) {
+            return validation(Some(&ctx), message);
+        }
+    }
 
     let command = match ExpirePointsLotsCommand::new(
         body.tenant_id.trim(),
-        body.organization_id.as_deref(),
+        Some(resolved_organization_id.as_str()),
         body.owner_user_id.as_deref(),
         body.account_id.as_deref(),
         body.request_no.trim(),
@@ -650,6 +695,9 @@ async fn reconcile_points_lots(
     body: axum::Json<PointsReconciliationRequest>,
 ) -> Response {
     let ctx = request_context.0;
+    let iam_context = runtime_context
+        .as_ref()
+        .map(|Extension(context)| context.clone());
     let subject = match backend_runtime_subject_from_extension(runtime_context) {
         Ok(subject) => subject,
         Err(message) => return unauthorized(Some(&ctx), message),
@@ -661,10 +709,40 @@ async fn reconcile_points_lots(
             "tenant_id must match authenticated runtime tenant",
         );
     }
+    let iam = match iam_context.as_ref() {
+        Some(context) => context,
+        None => return unauthorized(Some(&ctx), "authenticated runtime context is required"),
+    };
+    let resolved_organization_id = match resolved_backend_organization_scope(iam) {
+        Ok(scope) => scope,
+        Err(message) => return validation(Some(&ctx), message),
+    };
+    if let Some(requested_organization_id) = body
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Err(message) =
+            ensure_backend_organization_allowed(iam, requested_organization_id)
+        {
+            return validation(Some(&ctx), message);
+        }
+    }
+    if let Some(owner_user_id) = body
+        .owner_user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Err(message) = ensure_backend_owner_user_allowed(iam, owner_user_id) {
+            return validation(Some(&ctx), message);
+        }
+    }
 
     let query = match PointsReconciliationQuery::new(
         body.tenant_id.trim(),
-        body.organization_id.as_deref(),
+        Some(resolved_organization_id.as_str()),
         body.owner_user_id.as_deref(),
     ) {
         Ok(query) => query,

@@ -27,7 +27,10 @@ use sdkwork_iam_context_service::IamAppContext;
 use sdkwork_web_core::WebRequestContext;
 
 use crate::api_response::{map_service_error, success_item, unauthorized, validation};
-use crate::subject::backend_runtime_subject_from_extension;
+use crate::subject::{
+    backend_runtime_subject_from_extension, ensure_backend_organization_allowed,
+    ensure_backend_owner_user_allowed, resolved_backend_organization_scope,
+};
 
 pub type CommerceWalletReadFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
@@ -332,6 +335,31 @@ fn paging(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {
     )
 }
 
+fn resolve_read_owner_scope(
+    context: &IamAppContext,
+    requested_organization_id: Option<&str>,
+    requested_owner_user_id: Option<&str>,
+) -> Result<(String, String), String> {
+    let resolved_organization_id = resolved_backend_organization_scope(context)?;
+    if let Some(requested_organization_id) = requested_organization_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        ensure_backend_organization_allowed(context, requested_organization_id)?;
+    }
+    let owner_user_id = match requested_owner_user_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(owner_user_id) => {
+            ensure_backend_owner_user_allowed(context, owner_user_id)?;
+            owner_user_id.to_owned()
+        }
+        None => context.user_id.trim().to_owned(),
+    };
+    Ok((resolved_organization_id, owner_user_id))
+}
+
 async fn list_wallet_accounts(
     State(state): State<BackendWalletReadState>,
     context: Option<Extension<IamAppContext>>,
@@ -350,15 +378,19 @@ async fn list_wallet_accounts(
         Ok(value) => value,
         Err(detail) => return validation(web.as_ref(), detail),
     };
-    let owner_user_id = match query.owner_user_id.as_deref() {
-        Some(value) if !value.trim().is_empty() => value.trim().to_owned(),
-        _ => context.user_id.trim().to_owned(),
+    let (resolved_organization_id, owner_user_id) = match resolve_read_owner_scope(
+        &context,
+        query.organization_id.as_deref(),
+        query.owner_user_id.as_deref(),
+    ) {
+        Ok(scope) => scope,
+        Err(message) => return validation(web.as_ref(), message),
     };
     let listed = state
         .store
         .list_wallet_accounts(WalletAccountListQuery {
             asset_type,
-            organization_id: query.organization_id,
+            organization_id: Some(resolved_organization_id),
             owner_user_id,
             tenant_id: subject.tenant_id.clone(),
             owner_type: query.owner_type,
@@ -394,9 +426,13 @@ async fn list_wallet_transactions(
         Err(detail) => return validation(web.as_ref(), detail),
     };
     let (page, page_size) = paging(query.page, query.page_size);
-    let owner_user_id = match query.owner_user_id.as_deref() {
-        Some(value) if !value.trim().is_empty() => value.trim().to_owned(),
-        _ => context.user_id.trim().to_owned(),
+    let (resolved_organization_id, owner_user_id) = match resolve_read_owner_scope(
+        &context,
+        query.organization_id.as_deref(),
+        query.owner_user_id.as_deref(),
+    ) {
+        Ok(scope) => scope,
+        Err(message) => return validation(web.as_ref(), message),
     };
     let listed = state
         .store
@@ -404,7 +440,7 @@ async fn list_wallet_transactions(
             account_id: query.account_id,
             asset_type,
             cursor: query.cursor,
-            organization_id: query.organization_id,
+            organization_id: Some(resolved_organization_id),
             owner_user_id,
             page: Some(page),
             page_size: Some(page_size),
@@ -439,14 +475,18 @@ async fn list_wallet_points_lots(
         Err(detail) => return unauthorized(web.as_ref(), detail),
     };
     let (page, page_size) = paging(query.page, query.page_size);
-    let owner_user_id = match query.owner_user_id.as_deref() {
-        Some(value) if !value.trim().is_empty() => value.trim().to_owned(),
-        _ => context.user_id.trim().to_owned(),
+    let (resolved_organization_id, owner_user_id) = match resolve_read_owner_scope(
+        &context,
+        query.organization_id.as_deref(),
+        query.owner_user_id.as_deref(),
+    ) {
+        Ok(scope) => scope,
+        Err(message) => return validation(web.as_ref(), message),
     };
     let listed = state
         .store
         .list_points_lots(PointsLotListQuery {
-            organization_id: query.organization_id,
+            organization_id: Some(resolved_organization_id),
             owner_user_id,
             page: Some(page),
             page_size: Some(page_size),
@@ -512,16 +552,20 @@ async fn list_wallet_holds(
         },
     };
     let (page, page_size) = paging(query.page, query.page_size);
-    let owner_user_id = match query.owner_user_id.as_deref() {
-        Some(value) if !value.trim().is_empty() => value.trim().to_owned(),
-        _ => context.user_id.trim().to_owned(),
+    let (resolved_organization_id, owner_user_id) = match resolve_read_owner_scope(
+        &context,
+        query.organization_id.as_deref(),
+        query.owner_user_id.as_deref(),
+    ) {
+        Ok(scope) => scope,
+        Err(message) => return validation(web.as_ref(), message),
     };
     let listed = state
         .store
         .list_account_holds(AccountHoldListQuery {
             account_id: query.account_id,
             asset_type,
-            organization_id: query.organization_id,
+            organization_id: Some(resolved_organization_id),
             owner_user_id,
             page: Some(page),
             page_size: Some(page_size),

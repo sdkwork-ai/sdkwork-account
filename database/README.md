@@ -9,7 +9,7 @@ Managed by `sdkwork-database` lifecycle SPI. Table prefix: `acct_`.
 This module is in initialization state for greenfield deployments:
 
 1. Baseline: `database/ddl/baseline/{engine}/0001_account_baseline.sql` contains the full DDL snapshot.
-2. Migrations: `database/migrations/{engine}/` is reserved for post-GA incremental schema changes only.
+2. **Migrations** - `database/migrations/{engine}/` carries 12 ordered incremental migration(s); the committed baseline plus these migrations replay to the current contract.
 3. Drift: run `pnpm db:drift:check` before release.
 
 ## Account Taxonomy

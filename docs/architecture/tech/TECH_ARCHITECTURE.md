@@ -7,7 +7,9 @@ Specs: `API_SPEC.md`, `ARCHITECTURE_DECISION_SPEC.md`, `DATABASE_SPEC.md`, `DOCU
 
 ## 1. Architecture Overview
 
-`sdkwork-account` is the commerce account and Token Bank ledger capability. It owns the durable financial truth for cash, points, and Token Bank balances. It provides account persistence, double-entry journal writes, append-only ledger entries, holds, transfers, exchange-rate snapshots, AI settlement snapshots, billing history projections, HTTP route crates, generated SDK families, and the PC wallet surface.
+`sdkwork-account` is the commerce account and Token Bank ledger capability. It owns the durable financial truth for cash, points, and Token Bank balances. It provides account persistence, double-entry journal writes, append-only ledger entries, holds, transfers, billing history projections, HTTP route crates, generated SDK families, and the PC wallet surface.
+
+The schema also provisions `acct_token_bank_exchange_rate`, `acct_token_bank_exchange_quote`, `acct_token_bank_exchange_snapshot`, and `acct_token_bank_settlement_snapshot` per `specs/TOKEN_BANK_ACCOUNT_SPEC.md`. The runtime exchange-rate and settlement write surfaces are not wired yet; these four tables are reserved for those planned APIs and must not be treated as active runtime dependencies.
 
 Token Bank is a single concept in this repository:
 

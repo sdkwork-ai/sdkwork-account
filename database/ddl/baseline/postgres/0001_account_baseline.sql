@@ -1393,3 +1393,7 @@ CREATE INDEX IF NOT EXISTS idx_acct_token_bank_exchange_snapshot_order
         (tenant_id, organization_id, order_id, payment_id);
 
 COMMIT;
+
+-- folded migration: migrations/postgres/0012_account_ledger_finance_list_index.up.sql
+CREATE INDEX IF NOT EXISTS idx_acct_ledger_entry_finance_list
+    ON acct_ledger_entry (tenant_id, organization_id, created_at DESC NULLS LAST, id DESC);

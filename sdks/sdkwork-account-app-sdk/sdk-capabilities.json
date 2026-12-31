@@ -1,0 +1,365 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.sdk.capabilities",
+  "templateVersion": "1",
+  "sourceFingerprint": "sha256:a6b39261a683cc7526be22d1992aae8b971a2f14abfae2b18c5e88aba4bf1aa6",
+  "generatedBy": "sdkwork-specs/tools/sync-sdk-docs.mjs",
+  "sdkFamily": "sdkwork-account-app-sdk",
+  "sdkName": "sdkwork-account-app-sdk",
+  "title": "SDKWork Account App API SDK",
+  "sdkOwner": "sdkwork-account",
+  "apiAuthority": "sdkwork-account.app",
+  "apiPrefix": "/app/v3/api",
+  "surface": "app-api",
+  "protocol": "http-openapi",
+  "authModes": [
+    "dual-token"
+  ],
+  "primaryClient": "SdkworkAccountAppClient",
+  "packageName": "@sdkwork/account-app-sdk",
+  "languages": [
+    {
+      "language": "typescript",
+      "packageName": "@sdkwork/account-app-sdk",
+      "transportPackageName": "sdkwork-account-app-sdk-generated-typescript",
+      "workspace": "sdkwork-account-app-sdk-typescript",
+      "generatedOutput": "sdkwork-account-app-sdk-typescript/generated/server-openapi",
+      "generatedReadme": "sdkwork-account-app-sdk-typescript/generated/server-openapi/README.md",
+      "install": "npm install @sdkwork/account-app-sdk",
+      "status": "materialized",
+      "version": "0.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "name": "accounts.current.summary",
+      "tag": "accounts",
+      "operations": [
+        {
+          "operationId": "current.summary.retrieve",
+          "callPath": "accounts.current.summary.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/accounts/current/summary",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "billing.history",
+      "tag": "billing",
+      "operations": [
+        {
+          "operationId": "history.list",
+          "callPath": "billing.history.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/billing/history",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "tokenBank.account",
+      "tag": "tokenBank",
+      "operations": [
+        {
+          "operationId": "account.retrieve",
+          "callPath": "tokenBank.account.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/token_bank/account",
+          "auth": "dual-token",
+          "summary": "Retrieves the current user Token Bank account."
+        }
+      ]
+    },
+    {
+      "name": "tokenBank.holds",
+      "tag": "tokenBank",
+      "operations": [
+        {
+          "operationId": "holds.list",
+          "callPath": "tokenBank.holds.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/token_bank/holds",
+          "auth": "dual-token",
+          "summary": "Lists current user Token Bank holds."
+        }
+      ]
+    },
+    {
+      "name": "tokenBank.ledgerEntries",
+      "tag": "tokenBank",
+      "operations": [
+        {
+          "operationId": "ledgerEntries.list",
+          "callPath": "tokenBank.ledgerEntries.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/token_bank/ledger_entries",
+          "auth": "dual-token",
+          "summary": "Lists current user Token Bank ledger entries."
+        }
+      ]
+    },
+    {
+      "name": "tokenBank.overview",
+      "tag": "tokenBank",
+      "operations": [
+        {
+          "operationId": "overview.retrieve",
+          "callPath": "tokenBank.overview.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/token_bank/overview",
+          "auth": "dual-token",
+          "summary": "Retrieves current user Token Bank available and frozen balances."
+        }
+      ]
+    },
+    {
+      "name": "wallet",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "list",
+          "callPath": "wallet.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/portfolio",
+          "auth": "dual-token",
+          "summary": "Retrieve the aggregated wallet portfolio (cash account, token bank and compute points) in one call"
+        }
+      ]
+    },
+    {
+      "name": "wallet.accounts",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "accounts.list",
+          "callPath": "wallet.accounts.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/accounts",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.accounts.cash",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "accounts.cash.retrieve",
+          "callPath": "wallet.accounts.cash.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/accounts/cash",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.accounts.points",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "accounts.points.retrieve",
+          "callPath": "wallet.accounts.points.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/accounts/points",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.holds",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "holds.list",
+          "callPath": "wallet.holds.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/holds",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "holds.retrieve",
+          "callPath": "wallet.holds.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/holds/{holdId}",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.ledgerEntries",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "ledgerEntries.list",
+          "callPath": "wallet.ledgerEntries.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/ledger_entries",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "ledgerEntries.retrieve",
+          "callPath": "wallet.ledgerEntries.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/ledger_entries/{ledgerEntryId}",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.ledgerEntries.allocations",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "ledgerEntries.allocations.list",
+          "callPath": "wallet.ledgerEntries.allocations.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/ledger_entries/{ledgerEntryId}/allocations",
+          "auth": "dual-token",
+          "summary": "Lists FIFO points lot allocations for a ledger entry owned by the current user."
+        }
+      ]
+    },
+    {
+      "name": "wallet.ledgerEntries.cash",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "ledgerEntries.cash.list",
+          "callPath": "wallet.ledgerEntries.cash.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/ledger_entries/cash",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.ledgerEntries.points",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "ledgerEntries.points.list",
+          "callPath": "wallet.ledgerEntries.points.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/ledger_entries/points",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.overview",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "overview.retrieve",
+          "callPath": "wallet.overview.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/overview",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.points.lots",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "points.lots.list",
+          "callPath": "wallet.points.lots.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/points/lots",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "wallet.points.summary",
+      "tag": "wallet",
+      "operations": [
+        {
+          "operationId": "points.summary.retrieve",
+          "callPath": "wallet.points.summary.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/wallet/points/summary",
+          "auth": "dual-token",
+          "summary": "Returns the current user's points summary including unswept expired lots and month-to-date ledger stats."
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "workspace": "sdkwork-iam-app-sdk",
+      "role": "appbase-identity-and-session-capability",
+      "required": true,
+      "apiAuthority": "sdkwork-iam-app-api",
+      "apiPrefix": "/app/v3/api",
+      "packageByLanguage": {
+        "typescript": "@sdkwork/iam-app-sdk"
+      }
+    }
+  ],
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "capabilities": "sdk-capabilities.json",
+    "skill": "skills/account-app-sdk-integration/SKILL.md",
+    "repoIndex": "sdks/README.md",
+    "generatedReadmes": [
+      "sdkwork-account-app-sdk-typescript/generated/server-openapi/README.md"
+    ]
+  },
+  "regenerate": {
+    "generate": "node sdks/sdkwork-account-app-sdk/bin/generate-sdk.mjs",
+    "syncDocs": "node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo .",
+    "checkDocs": "node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .",
+    "verify": [
+      "node ../sdkwork-specs/tools/check-sdk-standard.mjs --workspace .",
+      "node ../sdkwork-specs/tools/check-component-port-bindings.mjs --root ."
+    ]
+  },
+  "constraints": [
+    "no-raw-http-for-missing-methods",
+    "no-generated-output-edits",
+    "no-local-dto-forks",
+    "no-manual-auth-headers",
+    "no-tenant-selector-parameters",
+    "no-client-generated-trace-id",
+    "no-dependency-api-regeneration",
+    "no-backend-sdk-outside-backend-admin",
+    "no-hardcoded-credentials"
+  ]
+}

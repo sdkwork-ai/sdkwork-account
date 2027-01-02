@@ -95,6 +95,8 @@ sdks/**/composed/*.d.ts
 # Added by repo-commit task 2026-09-25; targeted rules only, compliant with check-gitignore-standard
 sdks/**/generated/server-openapi/src/**/*.js
 sdks/**/generated/server-openapi/src/**/*.d.ts
+# Local install artifact inside generated SDK trees (not committed)
+sdks/**/generated/server-openapi/pnpm-lock.yaml
 
 # --- SDKWork: gitignore completeness (2026-10-16) ---
 # Added by repo-commit task; targeted rules only, compliant with check-gitignore-standard
